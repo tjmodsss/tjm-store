@@ -2,10 +2,13 @@
 
 ## Unreleased
 
-Upstream merge of 2026-11-28: Store 0.9.47 with app-privacy 1.7.6,
-mgu-render 0.6.27, mgu-updater 0.8.64, mgu-uplink 0.7.16 and mgu-deploy
-0.8.32. Better reliability, lower memory use and more speed across the
-Store and its tools; translations load only for the active language.
+Upstream merges of 2026-11-28 and 2026-12-02: Store 0.9.48 with
+app-privacy 1.7.7, mgu-render 0.6.29, mgu-updater 0.8.65, mgu-uplink 0.7.20
+and mgu-deploy 0.8.36. The Store opens faster and uses less memory; Wi-Fi on
+the uplink recovers on its own after start-up, sleep and a supplicant
+restart; the deploy tool keeps a Store app's data through a cut-short update
+and fixes the uninstall uid race; the phone page reaches most of the Store.
+
 ## 0.9.48
 
 - Opens faster, uses less memory (including smaller app icon caches on iDrive 7 and on-demand base fonts), and scrolls and navigates more smoothly with dial or touch.
