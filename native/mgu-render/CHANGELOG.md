@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.6.29
+
+- Keeps the renderer service stable on the head unit across restarts and Store navigation.
+
+## 0.6.28
+
+- Uses less GPU, video memory (especially for Chinese, Japanese and Korean fonts), and idle CPU, and installs a smaller binary.
+
 ## 0.6.27
 
 - Uses less memory and idle CPU while keeping text, images and embedded screens responsive, allocating fallback buffers and font pages only as needed. Reclaims gradient and font resources cleanly when apps close.

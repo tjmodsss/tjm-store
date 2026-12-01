@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## 0.7.20
+
+- While the head unit starts, Wi-Fi on a radio the car also uses waits until the car has set its own Wi-Fi up there (its hotspot, wireless CarPlay or Android Auto group, or the end of start-up), so joining does not get in the way of the car's Wi-Fi coming up.
+- On units without `wlan1`, the car's `wlan0` stays up or down as the car has it: the uplink only turns its IPv6 off and back on.
+- When the car's wpa_supplicant starts again, our saved networks are added to the new one, so Wi-Fi rejoins without a restart.
+- Wireless CarPlay or Android Auto on another radio than the Wi-Fi interface leaves the search for saved networks running.
+- After the unit wakes from sleep, earlier failures stop holding Wi-Fi back and a searching `wlan1` scans at once; `wlan1` lost under our wpa_supplicant never leaves Wi-Fi failed for good, and a wpa_supplicant that stops answering is started again.
+
+## 0.7.19
+
+- Builds `mgu-wpa` with the standard head-unit compiler/linker flags and reads fresh D-Bus BSS properties on each tick for the car's `wlan0` backend.
+
+## 0.7.18
+
+- The phone itself (the uplink's router, on a phone's hotspot or USB tethering) can open the Store's phone page on the uplink address; nothing else can connect in. `status.json` reports the page's port as `pagePort`.
+- Waits for an iPhone's Personal Hotspot carrier before starting USB frames, reads fresh scan ages when auto-joining saved Wi-Fi networks, retries P2P group frequency lookups on each tick during wireless CarPlay/Android Auto, and updates unit firewall accept rules resiliently.
+
+## 0.7.17
+
+- Uses less idle CPU on Wi-Fi and USB links, connects faster when plugging in an iPhone or switching to a preferred uplink, writes saved Wi-Fi networks and settings durably across sudden power loss, and installs smaller binaries.
+
 ## 0.7.16
 
 - Uses less CPU while idle by reacting to USB, network and Wi-Fi changes instead of polling as often. Keeps an existing Wi-Fi interface record intact if bring-up fails and cleans up state for removed devices.

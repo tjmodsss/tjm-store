@@ -252,18 +252,43 @@ asks for.
 
 ## Phone page
 
-A page the car serves to a phone on its hotspot (`js/web.js`): the
-sources with their channel and status, the components with installed and
-source versions, what is being installed, errors, and the logs. On it the
-owner adds a GitHub source or a catalog URL (picking Releases, Tags or a
-branch, from what the repo has) and removes one, adds tokens by pasting or
-Sign in with GitHub, and sets the proxy. Off by default; the Store turns it
-on and off and shows its QR code.
+A page the car serves to a phone (`js/web.js`), with most of what the
+Store does, for typing on a phone instead of the car. It has the Store's
+tabs, each component with its icon (`/api/icon`), and the phone's Back
+goes back a page:
 
-It listens on port `web_port` (8470) of the hotspot address
-(`172.16.222.97`) only while it is on. The QR code carries a new access
-token each time it is turned on; without it the page says *Scan the code
-in the Store*.
+- **Store** and **Installed**: the apps and head-unit tools with their
+  state and the running install's progress around their icons; a
+  component's page has Install, Update, Retry, Set up, Undo update and
+  Remove (with the tools only it uses, when asked), its description and
+  details. Check for updates, and Update all on Installed.
+- **Settings**: Sources (add a GitHub repo, `owner/repo` or its address,
+  picking Releases, Tags or a branch from what the repo has, or a catalog
+  URL; remove one), GitHub accounts (a pasted token, or Sign in with
+  GitHub), the uplink's Wi-Fi (Use Wi-Fi, Allow 5 GHz, Scan, join a network
+  with its password, Forget), the connection tried first and Phone over
+  USB, the proxy, usage statistics, and Logs: the updater's log and the
+  components' journals, each shown, copied or downloaded, and Download all
+  logs (with the updater's state) as one file.
+
+Safe mode, the running install and GitHub sign-in show above them.
+Restart head unit and Phone access itself are only in the Store. Off by
+default; the Store turns it on and off and shows its QR code.
+
+It listens on port `web_port` (8470), only while it is on:
+
+- on the car's Wi-Fi (`web_iface`, `172.16.222.97`), which wireless CarPlay
+  and Android Auto join;
+- on the uplink's address, to the uplink's router alone, while
+  mgu-uplink's `status.json` says it lets the router in on that port
+  (`pagePort`): on a phone's hotspot or USB tethering the router is the
+  phone itself, which reaches the car there whatever CarPlay or Android
+  Auto do with the car's Wi-Fi.
+
+The QR code carries the uplink's address while the uplink is a phone or
+Wi-Fi, else the car's Wi-Fi's. It carries a new access token each time the
+page is turned on and at each start of the updater; without it the page
+says *Scan the code in the Store*.
 
 ## Usage statistics
 

@@ -6,6 +6,9 @@ Upstream merge of 2026-11-28: Store 0.9.47 with app-privacy 1.7.6,
 mgu-render 0.6.27, mgu-updater 0.8.64, mgu-uplink 0.7.16 and mgu-deploy
 0.8.32. Better reliability, lower memory use and more speed across the
 Store and its tools; translations load only for the active language.
+## 0.9.48
+
+- Opens faster, uses less memory (including smaller app icon caches on iDrive 7 and on-demand base fonts), and scrolls and navigates more smoothly with dial or touch.
 
 ## 0.9.47
 

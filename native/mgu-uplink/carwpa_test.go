@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -39,6 +40,9 @@ type fakeCar struct {
 	refuse       string               // a network property Set refuses
 	autoStart    []string             // calls sent without NO_AUTO_START
 	slowGet      time.Duration        // a BSS's Frequency answers this late
+	bssAge       map[int]uint32       // optional Age property per BSS index
+	owner        string               // the supplicant's unique bus name ("" :1.7)
+	starting     bool                 // systemd: the unit's start-up is not over
 }
 
 // fakeGroup is a P2P group interface of the car's supplicant.
@@ -166,6 +170,23 @@ func (f *fakeCar) reply(m dbusMsg) (string, string, []any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, m.member)
+	// the bus itself and systemd: calls that can't start the supplicant
+	switch {
+	case m.iface == "org.freedesktop.DBus" && m.member == "GetNameOwner":
+		if f.owner == "" {
+			return "", "s", []any{":1.7"}
+		}
+		return "", "s", []any{f.owner}
+	case m.path == "/org/freedesktop/systemd1":
+		if m.member != "Get" || m.body[1] != "FinishTimestampMonotonic" {
+			return "org.freedesktop.DBus.Error.UnknownMethod", "", nil
+		}
+		done := uint64(12345678)
+		if f.starting {
+			done = 0
+		}
+		return "", "v", []any{dbusVariant{"t", done}}
+	}
 	if m.flags&dbusNoAutoStart == 0 {
 		f.autoStart = append(f.autoStart, m.member)
 	}
@@ -217,6 +238,9 @@ func (f *fakeCar) reply(m dbusMsg) (string, string, []any) {
 				}
 				if b.freq != 0 {
 					props = append(props, dbusProp{"Frequency", dbusVariant{"q", b.freq}})
+				}
+				if age, ok := f.bssAge[i]; ok {
+					props = append(props, dbusProp{"Age", dbusVariant{"u", age}})
 				}
 				return "", "a{sv}", []any{props}
 			}
@@ -343,7 +367,8 @@ func (f *fakeCar) conn(c net.Conn) {
 		errName, sig, vals := f.reply(m)
 		f.mu.Lock()
 		var slow time.Duration
-		if m.member == "Get" && len(m.body) > 1 && m.body[1] == "Frequency" {
+		if (m.member == "Get" && len(m.body) > 1 && m.body[1] == "Frequency") ||
+			(m.member == "GetAll" && len(m.body) > 0 && m.body[0] == wpaDBusBSS) {
 			slow = f.slowGet
 		}
 		f.mu.Unlock()
@@ -446,7 +471,15 @@ func carProvider(t *testing.T) (*wifiProvider, config, *fakeCar) {
 	writeFile(t, filepath.Join(p.proc, "50", "cmdline"), "/usr/sbin/connmand\x00-n\x00")
 	writeFile(t, filepath.Join(p.proc, "51", "cmdline"), "/usr/sbin/wpa_supplicant\x00-u\x00-s\x00")
 	writeFile(t, filepath.Join(p.sys, "wlanc0", "phy80211", "rfkill6", "soft"), "0\n")
+	// the car's wlan0 is never brought up or down by the provider
 	p.linkUp = func(iface string) (linkState, error) {
+		if iface == p.carIf {
+			t.Errorf("brought the car's %s up", iface)
+			return linkState{}, errors.New("not the provider's to bring up")
+		}
+		return linkState{}, nil
+	}
+	p.linkKeep = func(iface string) (linkState, error) {
 		v, _ := readSysctl(filepath.Join(p.sys, iface, "ifindex"))
 		var idx int
 		fmt.Sscan(v, &idx)
@@ -942,8 +975,37 @@ func TestCarSupplicantTickReuse(t *testing.T) {
 	if n := f.called("GetAll"); n != 4 {
 		t.Fatalf("GetAll called %d times, want 4 (1 iface + 3 BSSs): %v", n, f.calls)
 	}
-	// 1 Get for Frequency only (CurrentBSS reused from tick's GetAll).
-	if n := f.called("Get"); n != 1 {
-		t.Fatalf("Get called %d times, want 1 (Frequency only): %v", n, f.calls)
+	// 0 Get calls: Frequency is read from the tick's BSS properties.
+	if n := f.called("Get"); n != 0 {
+		t.Fatalf("Get called %d times, want 0: %v", n, f.calls)
+	}
+}
+
+func TestCarSupplicantSeenReadsFreshBSSAge(t *testing.T) {
+	p, _, f := carProvider(t)
+	f.do(func() {
+		f.disconnected = true
+		f.bssAge = map[int]uint32{0: 45}
+	})
+	if err := p.car.writeSaved([]savedNet{{ssid: "Robert’s iPhone", psk: "rightpass1", priority: 5}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.car.ensure(p.proc); err != nil {
+		t.Fatal(err)
+	}
+	defer p.car.stop()
+
+	// Read BSSs on one tick while Age is 45 s, then update the existing BSS
+	// path in place to Age = 0 and verify seen() observes it immediately.
+	end := p.car.beginTick()
+	p.car.networks()
+	end()
+
+	f.do(func() {
+		f.bssAge[0] = 0
+	})
+	ssid, _ := p.car.seen(2 * time.Second)
+	if ssid != "Robert’s iPhone" {
+		t.Fatalf("seen() = %q, want %q", ssid, "Robert’s iPhone")
 	}
 }

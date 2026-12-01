@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.8.36
+
+- iDrive 7: an app update cut short by the head unit going off is put back as it was before at the next start, before the app manager starts, so the app keeps its uid and data instead of being installed again under a new uid; the update can then be installed again from the Store. The registry entry is written whole, so a power cut never leaves half of it.
+- iDrive 7: when the app manager runs an app under a new uid anyway, the app's data, its key-value storage and its copies in the driver profiles' folders move to the new home while the app does not run; what the new install had there is kept beside it. Data that cannot be moved keeps its old home.
+- iDrive 7: `status` removes the homes the app manager left behind when it installed a Store app again under a new uid, with their copies in the driver profiles' folders, which frees their uids for new apps and updates, the head unit's own included. Only apps the Store installed, beyond doubt, are cleaned up; the homes of BMW's own apps and every other app are left as they are. Each home's data is archived first; a home whose data cannot be archived stays. A uid still held by the profiles' encrypted storage is freed at once when no other uid is left, else at the next start.
+- iDrive 7: an app's removal whose uid the app manager has meanwhile given to another app leaves that app alone, and no restore or rollback puts back a registry entry whose uid another app holds.
+
+## 0.8.35
+
+- When the car's clock is behind the time tools were installed (the clock was set back, or reset by a battery disconnect), their "Restart pending" ends with the next start of the head unit instead of showing at every start.
+
+## 0.8.34
+
+- On iDrive 8 after the car's sync with BMW's backend, an app update that could not be installed at once keeps the installed version, with its data, and installs after the next start, instead of going back to the installed version at every second start.
+
+## 0.8.33
+
+- Uses less background CPU, memory, and flash wear during normal driving, boot, shutdown, and installs, and uploads kits faster when installing from a computer (including Linux systems without `ifconfig`).
+
 ## 0.8.32
 
 - Installs, updates, backups and status checks use less memory and storage writes, and finish faster on the head unit. `mgu-install.js` downloads packages in parallel, uploads the fallback tool once during uninstall, and keeps failed removals isolated from earlier tools.
