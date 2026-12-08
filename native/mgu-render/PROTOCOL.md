@@ -127,20 +127,53 @@ Client to daemon:
 | 0x4d520004 | X_PIXELS | u32 id, n (1..64), n × u32 x, y, w, h, then each rect's pixels in turn, rows top-down, packed (w × 1 or 4 bytes a row) |
 | 0x4d520005 | X_PALETTE | u32 id, 768 bytes RGB: an INDEX8 pixmap's colours, for the whole picture from now on |
 | 0x4d520006 | X_FINGERS | u32 on: every finger of a gesture in the app's claims comes as X_FINGER, with its id; TOUCH no longer comes. Off by default |
+| 0x4d520007 | X_PNG | u32 id, u32 max (1..1024), then a PNG file: decoded by the renderer, scaled down (box filter, weighted by alpha) so neither side is over max, and kept as IMAGE's picture `id`. X_PICTURE answers. Files: 8-bit grey, grey + alpha, RGB, RGBA; palette at 1, 2, 4 or 8 bits; tRNS; not interlaced; 1..1024 px a side |
+| 0x4d520008 | X_ATLAS_Z | u32 id, w, h, then the w×h alpha bytes as one zlib stream: as ATLAS |
 
 Daemon to client:
 
 | Type | Name | Payload |
 |---|---|---|
-| 0x4d520101 | X_READY | u32 version (1), modes (bit 0 layer, bit 1 embed: offered now), caps (1 touch routing, 2 controller gate loaded in the HMI and its event socket ours or free, 4 front gate, 8 pixmaps, 16 video, 32 embed frames drawn zero-copy, 64 X_FINGERS, 128 the loaded gate holds only the parts X_GRAB's hold names, 256 NV12 video frames), i32 embed box x, y, w, h (0 when no embed), i32 app area x, y, w, h, u32 largest pixmap side, refresh mHz |
+| 0x4d520101 | X_READY | u32 version (1), modes (bit 0 layer, bit 1 embed: offered now), caps (1 touch routing, 2 controller gate loaded in the HMI and its event socket ours or free, 4 front gate, 8 pixmaps, 16 video, 32 embed frames drawn zero-copy, 64 X_FINGERS, 128 the loaded gate holds only the parts X_GRAB's hold names, 256 NV12 video frames, 512 X_PNG and X_ATLAS_Z), i32 embed box x, y, w, h (0 when no embed), i32 app area x, y, w, h, u32 largest pixmap side, refresh mHz |
 | 0x4d520102 | X_STATE | u32 mode, on screen, in front (the HMI shows the app's screen); sent whenever one changes |
 | 0x4d520103 | X_CCU | as upstream's CCU |
 | 0x4d520104 | X_FINGER | u32 phase (1 down, 2 move, 3 up, 4 cancel), u32 finger id (0..15, the display's), f32 x, y logical px: one finger of a gesture that began in a claim (after X_FINGERS 1). Cancel: the finger's lift was never seen and it is gone (x, y where it was last): drop it without acting on it, never as a tap or a release there |
+| 0x4d520105 | X_PICTURE | u32 id, w, h: the picture X_PNG made, its size after scaling; 0 0 when the file made none (an ERROR says why) |
 
-Pixmaps share the id space of IMAGE pictures. Pictures, upstream images and
+Pixmaps and X_PNG's pictures share the id space of IMAGE pictures. Pictures, upstream images and
 pixmaps count towards 64 per app and 96 MiB for all apps; pictures also
-towards 32 MiB per app. An upload past them gets an ERROR and draws nothing.
-Videos have limits of their own (below).
+towards 32 MiB per app. An upload past an app's own limits gets an ERROR and
+draws nothing. Videos have limits of their own (below).
+
+### Room shared by all apps
+
+Glyph atlases (64 MiB), ramp rows (256) and images (96 MiB) are shared by all
+apps, in every dialect. An app is on screen while the foreground gate has it in
+front (native, display-bridge and embed apps the gate covers, from their first
+message), or, any other app, while it asks to show and the gate does not hide
+it. Nothing counts before an app's first message (its HELLO, whatever its id).
+
+- An app on screen gets all it sends within its own limits: when there is no
+  room, the apps seen least recently have everything they hold freed, then
+  apps that came on screen before it. A display-bridge app's picture is never
+  freed while the app is on screen.
+- An app whose resources were freed, or that found no room, holds nothing and
+  its uploads are ignored, without an ERROR; X_PNG still gets its X_PICTURE,
+  with the size the picture would have. Its last frame stays on screen as it
+  was drawn, its TICKs keep coming, and touch and the controller do not go to
+  it.
+- It is disconnected once it is on screen: at once when it was freed while
+  not on screen, otherwise when the app that took the room is not on screen
+  above it (a display-bridge app on screen is above every app); while it is,
+  the app stays frozen, even if room frees up meanwhile. Every client connects again and sends everything anew;
+  its next connection (the same uid and app id, within 30 s) keeps the place it
+  had: on screen at once, or, before it asks to show, while the gate does not
+  hide it, for up to 10 s.
+- An app on screen that fills the room by itself gets an ERROR for what does
+  not fit.
+
+Video room (32 MiB) is taken from apps ranked below in the same way; with
+none, a new frame size is not shown (below).
 
 ## Video
 

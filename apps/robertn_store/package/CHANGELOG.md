@@ -2,12 +2,14 @@
 
 ## Unreleased
 
-Upstream merges of 2026-11-28 and 2026-12-02: Store 0.9.48 with
-app-privacy 1.7.7, mgu-render 0.6.29, mgu-updater 0.8.65, mgu-uplink 0.7.20
-and mgu-deploy 0.8.36. The Store opens faster and uses less memory; Wi-Fi on
-the uplink recovers on its own after start-up, sleep and a supplicant
-restart; the deploy tool keeps a Store app's data through a cut-short update
-and fixes the uninstall uid race; the phone page reaches most of the Store.
+Upstream merges of 2026-11-28, 2026-12-02 and 2026-12-08: Store 0.9.52 with
+app-privacy 1.7.7, mgu-render 0.6.32, mgu-updater 0.8.67, mgu-uplink 0.7.21
+and mgu-deploy 0.8.39. The Store opens faster and more reliably (early start
+report, native foreground gate, renderer-decoded icons, install-time code
+cache) and uses less memory; Wi-Fi and Preferred connection are on the widget
+screens; iDrive 8 gets the speller, row states and rollback in place; offers
+and licence codes for https sources; the deploy tool says why an install was
+rejected; Wi-Fi scans stay off the car's radio while its Wi-Fi is in use.
 
 ## 0.9.48
 

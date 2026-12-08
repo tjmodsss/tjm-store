@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 0.6.32
+
+- An app on screen draws all its text, ramps and pictures whatever other apps hold and in whatever order they
+  started. Glyph atlases, ramp rows and images are shared by all apps; when the app on screen needs room, the apps
+  seen least recently have everything freed. Such an app keeps its last frame on screen and is disconnected once it is
+  on screen (every client then sends everything again): at once if it was freed in the background, otherwise when the
+  app that took its room is not on screen above it. Display-bridge apps included; their picture is never freed while
+  they are on screen. An app is refused only past its own limits.
+
+## 0.6.31
+
+- The native foreground gate runs on every head unit software: on vsomeip 3.1, and on vsomeip 2 from 2.10 on (the
+  oldest iDrive 7 software has 2.10 or 2.14; current software carries a vsomeip 2 layer over vsomeip 3), with the
+  libstdc++ of the oldest software (GCC 5), so the Node gate is gone: foreground_gate.js only starts the native
+  gate, for a renderer still running with a configuration that names it. A description without the HMI's notify
+  event still reports the app in front, and a gate that cannot run on the unit counts as unavailable, so the apps
+  show their own screens.
+
+## 0.6.30
+
+- The foreground gate is a native program on the unit's vsomeip, in place of the Node one: it watches only the apps the HMI shows, reports the app in front sooner after the renderer starts, and takes about 12 MB of memory instead of 77 MB. Units without vsomeip 3.1's libvsomeip3, or where the native gate cannot run (an older libstdc++), keep the Node gate.
+- Decodes PNG pictures and inflates compressed glyph atlases itself for apps that send them that way (X_PNG,
+  X_ATLAS_Z; X_READY caps 512), so an app's first screens show their icons and text without decoding them in
+  JavaScript. Apps that send pixels keep working as they are.
+
 ## 0.6.29
 
 - Keeps the renderer service stable on the head unit across restarts and Store navigation.

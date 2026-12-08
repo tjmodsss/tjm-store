@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.8.39
+
+- iDrive 8: the Store and Maps on cluster are built without joynr there too (iDrive 8's oap-sdk 50.24.2), which they do not use: about 30% less code to load at each start.
+- iDrive 8: an app update keeps the version before, and `rollback` puts an app back to it in place, its data carried over, as on iDrive 7. The updater's Store trial then puts back a Store update that does not start, and the Store offers Undo update for apps on iDrive 8 while the app manager changes apps in place. A rollback the app manager does not go through fails with the app as it was, or brings the app back with its data at the next start (over the next two when it is installed again first), also when the head unit goes off during it.
+- An app's data folder set aside by a reinstall is recorded before it moves, never moved when it is a link, and kept in root's own folder beside the homes. Handing that data to the app's new uid (the old uid's files, and those of the app's own group) and emptying the folders a reinstall or an iDrive 8 uninstall discards (first moved into root's own folder) reach into them only through folders held open, never through a link and never into another filesystem, whatever the app moves meanwhile; both take a bounded time and are taken up again by a later run.
+
+## 0.8.38
+
+- An app's code cache is made right after its install or update, as the app's own first start would make it, so the first start after an install runs from it, without compiling the app in a second Node within its memory limit. When that fails, the app makes it at its first start as before.
+- The Store and Maps on cluster are built for a fast start on head units whose oap-sdk the deploy tool knows: without joynr and full lodash, which they do not use (about half the code), and with their start-up steps side by side. On another oap-sdk they are built as before.
+- A source package's `onDemand` modules ship beside the app's bundle and load when the app first uses them.
+
+## 0.8.37
+
+- iDrive 7: when the app manager rejects an app's install or update, the failure says what failed inside it, not only its code (`UPDATE_FAILED`). When the apps on the head unit already reserve more disk space than it gives all apps, which makes the app manager refuse every install and update, the failure names the apps that reserve the most.
+
 ## 0.8.36
 
 - iDrive 7: an app update cut short by the head unit going off is put back as it was before at the next start, before the app manager starts, so the app keeps its uid and data instead of being installed again under a new uid; the update can then be installed again from the Store. The registry entry is written whole, so a power cut never leaves half of it.
