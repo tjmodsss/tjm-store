@@ -2,14 +2,17 @@
 
 ## Unreleased
 
-Upstream merges of 2026-11-28, 2026-12-02 and 2026-12-08: Store 0.9.52 with
-app-privacy 1.7.7, mgu-render 0.6.32, mgu-updater 0.8.67, mgu-uplink 0.7.21
-and mgu-deploy 0.8.39. The Store opens faster and more reliably (early start
+Upstream merges of 2026-11-28, 2026-12-02, 2026-12-08 and 2026-12-09: Store
+0.9.52 with app-privacy 1.7.7, mgu-render 0.6.33, mgu-updater 0.8.70,
+mgu-uplink 0.7.21 and mgu-deploy 0.8.42. The Store opens faster and more reliably (early start
 report, native foreground gate, renderer-decoded icons, install-time code
 cache) and uses less memory; Wi-Fi and Preferred connection are on the widget
 screens; iDrive 8 gets the speller, row states and rollback in place; offers
 and licence codes for https sources; the deploy tool says why an install was
 rejected; Wi-Fi scans stay off the car's radio while its Wi-Fi is in use.
+The updater now runs as a native program (it still installs only from the
+TJM Store's own sources); releases never go backwards; the renderer handles
+up to 64 apps with bounded layers and shared atlases.
 
 ## 0.9.48
 
