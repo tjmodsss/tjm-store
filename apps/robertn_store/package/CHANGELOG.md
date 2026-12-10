@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.52
+
 Upstream merges of 2026-11-28, 2026-12-02, 2026-12-08 and 2026-12-09: Store
 0.9.52 with app-privacy 1.7.7, mgu-render 0.6.33, mgu-updater 0.8.70,
 mgu-uplink 0.7.21 and mgu-deploy 0.8.42. The Store opens faster and more reliably (early start
