@@ -462,6 +462,10 @@ func keepIcon(file string, b []byte) error {
 	if err := mkdirp(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}
+	if err := checkSpace(filepath.Dir(file), int64(len(b)), 1); err != nil {
+		return err
+	}
+	defer os.Remove(file + ".tmp")
 	if err := os.WriteFile(file+".tmp", b, 0o644); err != nil {
 		return err
 	}
@@ -1008,6 +1012,7 @@ func (u *updater) refresh(force bool) {
 		u.lastApply = lastApplyOf(st)
 		u.previous = previousOf(st)
 		u.lastVerify = lastVerifyOf(st)
+		u.reportStartFailures(st)
 		u.unit = unitOf(st)
 		u.providers = providersOf(st)
 		u.appmanager = obj(st["appmanager"])

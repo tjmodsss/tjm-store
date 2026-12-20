@@ -2,6 +2,96 @@
 
 ## Unreleased
 
+## 0.8.91
+
+- Catalogs on `mgu-store.com` (and its subdomains) are blocked: adding one is refused, and one already added is removed when the updater starts. Apps installed from it stay installed.
+
+## 0.8.90
+
+- The system log breaks down storage by app, tool, deployment snapshot, rollback copy and temporary package on the system and data partitions.
+- The Store can read system partition space and free file slots. The system log lists app package sizes, large files and directories, and recently changed files on that partition.
+
+## 0.8.89
+
+- A copy of the Store that a source builds beside it, such as a contributor's fork, can restart the head unit, remove apps and undo updates as the Store can.
+- The Store gets the updater's secret even when an older setting on the head unit names another Store, so its restart, remove and undo work.
+
+## 0.8.88
+
+- Save logs in the Store keeps a file on the head unit with everything Download all logs holds, the newest 5. The phone page's Logs lists them for download.
+- The system log shows what turned the car's own Wi-Fi on and off since the head unit started: connman powering Wi-Fi and P2P, Wi-Fi driver failures, and the Internet uplink taking and giving back the car's Wi-Fi.
+
+## 0.8.87
+
+- Usage statistics carry the eMMC's trims (`trim_mb`): the blocks of deleted files that the head unit's kernel counts as written. Needs the statistics server that takes them.
+
+## 0.8.86
+
+- Usage statistics carry what was written to each disk: the eMMC (`written_mb`), the HDD (`hdd_mb`) and USB drives (`usb_mb`), and for each app and tool the MB of its writes that went to each (`emmc`, `hdd`, `usb`), from the files its processes hold open for writing. Needs the statistics server that takes them.
+
+## 0.8.85
+
+- On iDrive 7, **Settings → App slots** on the phone page lets the owner preview an unregistered BMW app home and schedule recovery for the next restart. The head unit keeps the files and profile data in private archives.
+- The phone's system log includes the last app UID inventory. With a deploy tool that reports registrations, it shows the sample time, duplicate claims and which app homes hold UIDs without a registration.
+
+## 0.8.84
+
+- Choose DNS in the Store or on the phone page. The updater checks that a new server can resolve GitHub and that GitHub accepts a secure connection before saving the choice.
+
+## 0.8.83
+
+- Download all logs includes recent Wi-Fi changes, sleep and phone connection events, app IDs and the time individual threads waited for CPU. This helps diagnose slow menus and wireless reconnection after parking.
+
+## 0.8.82
+
+- Downloads and network builds use the uplink's DNS source address when the lease provides one, so wired diagnostics on the same subnet no longer intercept those queries.
+
+## 0.8.81
+
+- Report available storage, free file slots and app ID counts to the Store.
+
+## 0.8.80
+
+- Installs, updates and repairs check storage before writing packages. Downloads and builds share a disk budget when RAM is short. The updater can discard cached Git blobs to make room.
+
+## 0.8.79
+
+- A download waiting for the network releases its output file so the head unit can make storage read-only at shutdown.
+
+## 0.8.78
+
+- Usage statistics carry the patch state a tool reports of the head-unit programs it patches (`patches`): for each, its version, a build fingerprint, whether it can be patched, a fixed code per edit (`applied`, `skipped`, `refused`, `other`) and the reason for each edit not applied. Read from `/run/mgu-patches/<id>.json` for a tool of a public source at its installed version; a tool that keeps no report sends nothing. Needs the statistics server that takes `patches`.
+
+## 0.8.77
+
+- Usage statistics carry each failure with its error (`events.failed`: `{ id, reason }`): a failed install or update, an updater version not kept (its trial's reason), a Store version rolled back, and an install or check that failed at the head unit's start. The names of other sources and the proxy, e-mail addresses, GitHub tokens, MAC and IP addresses, VIN-shaped text, a stick's name and a URL's query are taken out; at most 160 bytes, at most 10 kept. A failure is saved with the next write of `state/stats.json`, and at once for an updater version not kept. Needs the statistics server that takes `reason`.
+
+## 0.8.76
+
+- A start's clean-up removes only the download and build folders an earlier run left, so the catalog check or install that begins as the updater starts keeps its own (it failed with "cannot write …/dl-…: no such file or directory").
+
+## 0.8.75
+
+- The phone page's Update all is one request: the page's server hands the updater an install of each at once, as the Store does, so a Cancel all right after it cancels every one still waiting.
+
+## 0.8.74
+
+- The phone page's Logs offer `journal`, also in Download all logs: the end of this boot's journal, the car's own services included (its last 20000 lines, at most 4 MB).
+- The phone page's Logs offer `system`, also in Download all logs: a snapshot of the unit for finding what makes it slow, with load, memory, each process's and service's CPU and memory, free space, the network interfaces and the uplink's status, and the kernel's out-of-memory kills.
+- The phone page's server is part of the native updater instead of Node, so it takes less memory and CPU while the page is on.
+
+## 0.8.73
+
+- Installs, updates, removals, rollbacks and Set ups that wait in the queue can be cancelled, one or all (`cancel`; Cancel and Cancel all on the phone page). The one that runs goes on.
+
+## 0.8.72
+
+- Usage statistics carry the eMMC's wear: the life-time estimates it reports, what was written to it since the last ping and over how many hours, and what each app and tool of a public source (and the Store's own) wrote, the rest summed; sampled once a minute while statistics are on.
+
+## 0.8.71
+
+- The usage ping says which MainApp release and bundles app-privacy found, its version and state and a fixed result per edit (`mainapp`), and how many of MainApp's app uids are free and how many are held by no app (`uids`). README.md, "Usage statistics", lists the values.
+
 ## 0.8.70
 
 - The usage ping says which MainApp release and bundles app-privacy found, its version and state and a fixed result per edit (`mainapp`), and how many of MainApp's app uids are free and how many are held by no app (`uids`). README.md, "Usage statistics", lists the values.

@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -682,6 +683,61 @@ func TestQueueOrder(t *testing.T) {
 	}
 }
 
+func TestLoadConfStoreApp(t *testing.T) {
+	dir := t.TempDir()
+	base, local := filepath.Join(dir, "updater.conf"), filepath.Join(dir, "updater.local.conf")
+	os.WriteFile(base, []byte("store_app = robertn_store\nfirst_check_s = 60\n"), 0o644)
+	os.WriteFile(local, []byte("store_app = dzooky_store\nfirst_check_s = 5\n"), 0o644)
+	t.Setenv("MGU_UPDATER_BASE_CONF", base)
+	t.Setenv("MGU_UPDATER_CONF", local)
+	conf := loadConf()
+	if conf["store_app"] != "robertn_store" || conf["first_check_s"] != "5" {
+		t.Errorf("the local conf changes other keys, never the Store's id: %v %v", conf["store_app"], conf["first_check_s"])
+	}
+}
+
+func TestStoreUIDs(t *testing.T) {
+	oap := t.TempDir()
+	u := testUpdater(t, map[string]string{"oap_root": oap, "mainapp_uid": "12201", "store_app": "robertn_store"})
+	reg := filepath.Join(oap, "oap_12201", "data", "apps")
+	os.MkdirAll(reg, 0o755)
+	app := func(id string, uid int) {
+		os.WriteFile(filepath.Join(reg, id+".json"), []byte(fmt.Sprintf(`{"userId": %d}`, uid)), 0o644)
+		os.MkdirAll(filepath.Join(oap, fmt.Sprintf("oap_%d", uid), "data"), 0o755)
+	}
+	app("robertn_store", 12204)
+	u.aliases = O{"github:fork/mgu-store:robertn_store": "robertn_store2", "github:a/b:robertn_store_x": "robertn_store_x2",
+		"github:other/store:robertn_store": "robertn_store3"}
+	if got := u.storeUIDs(); !reflect.DeepEqual(got, []int{12204}) {
+		t.Errorf("only the installed: %v", got)
+	}
+	app("robertn_store2", 12210)
+	app("robertn_store_x2", 12211)
+	if got := u.storeUIDs(); !reflect.DeepEqual(got, []int{12204, 12210}) {
+		t.Errorf("the Store and its copy built beside it, not another app's: %v", got)
+	}
+	u.storeSecretUs = []int{12204}
+	os.WriteFile(filepath.Join(oap, "oap_12204", "data", "updater-secret"), []byte(u.secret), 0o400)
+	if !u.storeSecretsStale() {
+		t.Errorf("a new copy of the Store makes the secrets stale")
+	}
+	u.storeSecretUs = []int{12204, 12210}
+	os.WriteFile(filepath.Join(oap, "oap_12210", "data", "updater-secret"), []byte(u.secret), 0o400)
+	if u.storeSecretsStale() {
+		t.Errorf("each with this start's secret: not stale")
+	}
+	os.Remove(filepath.Join(oap, "oap_12210", "data", "updater-secret"))
+	if !u.storeSecretsStale() {
+		t.Errorf("a copy's secret gone: stale")
+	}
+	os.WriteFile(filepath.Join(oap, "oap_12210", "data", "updater-secret"), []byte(u.secret), 0o400)
+	u.aliases["github:third/store:robertn_store"] = "robertn_store4"
+	os.WriteFile(filepath.Join(reg, "robertn_store4.json"), []byte(`{"userId": 12212}`), 0o644)
+	if u.storeSecretsStale() {
+		t.Errorf("a copy without a data folder yet waits for it")
+	}
+}
+
 func TestStoreSecretOther(t *testing.T) {
 	oap := t.TempDir()
 	u := testUpdater(t, map[string]string{"oap_root": oap})
@@ -1284,5 +1340,93 @@ func TestRestoreFault(t *testing.T) {
 	}()
 	if !reflect.DeepEqual(taken, []bool{true, true}) || exists(verified) || scratchUsed(u) != 0 || u.errors["a"] != internalError || u.busy != nil {
 		t.Errorf("restore: copy and room taken %v, then put back (%v %d); failure %q, busy %v", taken, exists(verified), scratchUsed(u), u.errors["a"], u.busy)
+	}
+}
+
+func TestCancelQueued(t *testing.T) {
+	u := testUpdater(t, map[string]string{"deploy_tool": "mgu-deploy", "store_app": "robertn_store"})
+	u.stub.installedVersion = func(id string) string {
+		if id == "app_uninst" || id == "tool_along" || id == "other_app" || id == "met" {
+			return "1.0.0"
+		}
+		return ""
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.stored = []O{{"id": "s", "type": "github", "repo": "o/r"}}
+	u.src = map[string]*runtime{"s": {def: O{"id": "s"}, components: []O{
+		{"id": "busy_app", "kind": "app", "title": "Busy", "version": "1.0.0"},
+		{"id": "queued_app", "kind": "app", "title": "Queued", "version": "1.0.0"},
+		{"id": "auto_app", "kind": "app", "title": "Auto", "version": "1.0.0"},
+		{"id": "dep", "kind": "tool", "title": "Dep", "version": "1.0.0"},
+		{"id": "met", "kind": "tool", "title": "Met", "version": "1.0.0"},
+		{"id": "need_dep", "kind": "app", "title": "NeedDep", "version": "1.0.0", "requires": O{"dep": "1.0.0"}},
+		{"id": "need_met", "kind": "app", "title": "NeedMet", "version": "1.0.0", "requires": O{"met": "1.0.0"}},
+		{"id": "other_app", "kind": "app", "title": "Other", "version": "1.0.0"},
+		{"id": "app_uninst", "kind": "app", "title": "Uninst", "version": "1.0.0"},
+		{"id": "tool_along", "kind": "tool", "title": "ToolAlong", "version": "1.0.0"},
+	}}}
+	u.busy = O{"id": "busy_app", "op": "install", "phase": "download"}
+	queue := []O{
+		{"op": "install", "id": "queued_app", "source": "s"},
+		{"op": "install", "id": "auto_app", "source": "s", "auto": true},
+		{"op": "relay", "id": "other_app"},
+		{"op": "install", "id": "dep", "source": "s"},
+		{"op": "install", "id": "need_dep", "source": "s"},
+		{"op": "install", "id": "met", "source": "s"},
+		{"op": "install", "id": "need_met", "source": "s"},
+		{"op": "uninstall", "id": "app_uninst"},
+		{"op": "uninstall", "id": "tool_along", "along": "app_uninst"},
+	}
+	u.queue = append([]O(nil), queue...)
+	left := func() string {
+		var ids []string
+		for _, q := range u.queue {
+			ids = append(ids, str(q, "id"))
+		}
+		return strings.Join(ids, " ")
+	}
+	cancel := func(req O) any {
+		req["op"], req["secret"] = "cancel", u.secret
+		return u.handle(req, nil, nil)
+	}
+	if got := u.handle(O{"op": "cancel", "id": "queued_app"}, nil, nil); got != "forbidden" {
+		t.Fatalf("cancel without the secret: %v", got)
+	}
+	if got := cancel(O{}); got != "cancel needs an id" {
+		t.Fatalf("cancel without an id: %v", got)
+	}
+	if cancel(O{"id": ""}); len(u.queue) != len(queue) {
+		t.Fatalf("an empty id cancelled: %s", left())
+	}
+	// only what was asked for can be cancelled; the running install is not in the queue
+	var can []string
+	for _, x := range arr(u.state()["components"]) {
+		if c := obj(x); c["cancellable"] == true {
+			can = append(can, str(c, "id"))
+		}
+	}
+	if sort.Strings(can); strings.Join(can, " ") != "app_uninst dep met need_dep need_met queued_app tool_along" {
+		t.Errorf("cancellable rows: %v", can)
+	}
+	for _, id := range []string{"busy_app", "missing", "auto_app", "other_app"} {
+		if got := cancel(O{"id": id}); got != nil {
+			t.Fatalf("cancel %s: %v", id, got)
+		}
+	}
+	if left() != "queued_app auto_app other_app dep need_dep met need_met app_uninst tool_along" || u.busy["id"] != "busy_app" {
+		t.Fatalf("cancelling what cannot be cancelled changed the queue: %s, busy %v", left(), u.busy)
+	}
+	// an install with what needs it; a met requirement keeps its app; a removal with the tools queued along
+	for _, id := range []string{"queued_app", "dep", "met", "app_uninst"} {
+		cancel(O{"id": id})
+	}
+	if left() != "auto_app other_app need_met" {
+		t.Errorf("after the cancels: %s", left())
+	}
+	u.queue = append([]O(nil), queue...)
+	cancel(O{"all": true})
+	if left() != "auto_app other_app" || u.busy["id"] != "busy_app" {
+		t.Errorf("after Cancel all: %s, busy %v", left(), u.busy)
 	}
 }

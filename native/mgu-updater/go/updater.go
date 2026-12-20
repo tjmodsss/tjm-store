@@ -205,9 +205,13 @@ type updater struct {
 	rebootErrT        *time.Timer
 	safeMode          any
 	secret            string
+	dnsTest           string
+	logsSaving        bool
+	logsSaveState     any
+	savedLogList      []savedLog
 	uplinkText        *string
 	uplink            any
-	storeSecretU      int
+	storeSecretUs     []int // the Store uids this start's secret went to (storeUIDs)
 	webURL            string
 	webEnabled        bool
 	stale             map[string]O
@@ -427,6 +431,7 @@ func newUpdater(conf map[string]string) *updater {
 		maxRepoBytes:   maxRepo, maxBuildBytes: maxBuild,
 		cacheDir: filepath.Join(conf["state_dir"], "index"),
 		batch:    newBatchCache(filepath.Join(conf["state_dir"], "blobs"))}
+	u.scratch.cache = u.ctx.batch
 	b := make([]byte, 32)
 	rand.Read(b)
 	u.secret = hex.EncodeToString(b)
@@ -472,6 +477,7 @@ func newUpdater(conf map[string]string) *updater {
 	u.web = newWebCtl(u)
 	if conf["sources"] != "" {
 		u.loadSources()
+		u.dropBlockedSources()
 		u.addDefaultSources()
 		was := u.tokens.convert(u.stored, u.log)
 		for id, tok := range was {
@@ -1875,9 +1881,10 @@ func (u *updater) makeState() O {
 		} else if placed {
 			nextStart = "install"
 		}
-		queued := false
+		queued, canCancel := false, false
 		for _, q := range u.queue {
 			queued = queued || q["id"] == row["id"]
+			canCancel = canCancel || (q["id"] == row["id"] && cancellable(q))
 		}
 		var previous any
 		if truthy(row["installed"]) && ours {
@@ -1906,7 +1913,7 @@ func (u *updater) makeState() O {
 		assign(row, O{"icon": iconOut, "compat": compat(row["mguHmi"], u.unitHmi()), "revision": orNull(entry["revision"]),
 			"listedId": orNull(entry["listedId"]), "from": from, "installAs": unit, "blocked": orNull(entry["blocked"]),
 			"pendingReboot": placed || (ours && contains(u.pending, unit)), "problem": problem, "repair": repair, "needsSetup": needsSetup,
-			"nextStart": nextStart, "queued": queued, "previous": previous, "requiredAlone": requiredAlone,
+			"nextStart": nextStart, "queued": queued, "cancellable": canCancel, "previous": previous, "requiredAlone": requiredAlone,
 			"tileHidden": truthy(row["installed"]) && ours && entry["kind"] == "app" && contains(strList(u.boot["hidden"]), unit),
 			"error":      errv, "applyFailed": applyFailed})
 	}
@@ -1965,9 +1972,13 @@ func (u *updater) makeState() O {
 		"sources": sources, "tokens": tokens, "signin": u.conf["github_client_id"] != "", "signinApp": appInstall(u.conf["github_app_url"]),
 		"login": u.login.state(), "busy": nilO(u.busy), "rebooting": u.rebooting, "rebootError": u.rebootError, "safeMode": u.safeMode,
 		"components": rowsAny, "offers": u.offersState(rows)}
-	if u.web.has() {
-		st["web"] = u.web.state()
+	if u.dnsTest != "" {
+		st["dnsTest"] = u.dnsTest
 	}
+	st["capacity"] = capacity(u.conf["state_dir"], u.appUIDs)
+	st["web"] = u.web.state()
+	st["savedLogs"] = u.savedLogsNow()
+	st["logsSave"] = u.logsSaveState
 	return st
 }
 

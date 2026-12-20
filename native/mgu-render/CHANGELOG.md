@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## 0.8.2
+
+- The renderer package includes its GPL-3.0-or-later license, the upstream MIT notice and directions to the matching source.
+
+## 0.8.1
+
+- On smaller iDrive 7 displays, the Store and other rendered apps fit BMW's page and touch follows the picture.
+
+## 0.8.0
+
+- In-page apps can start 12 rows higher on the full-screen page, right under BMW's title bar (`wide-noback-tall` layout, 1920×644), with BMW's Home tab over the box's top-left corner; the other layouts stay as they are.
+
+## 0.7.0
+
+- In-page apps can have the whole width of the screen under the title bar, with or without BMW's back arrow (`wide` and `wide-noback` layouts); every other app keeps its page as it is.
+
+## 0.6.34
+
+- On iDrive 8, apps can use the controller gate in Hmi8 and hold individual controls when the gate supports it.
+
 ## 0.6.33
 
 - Up to 64 apps connected at once, so a head unit with many kit apps installed (each stays connected from its

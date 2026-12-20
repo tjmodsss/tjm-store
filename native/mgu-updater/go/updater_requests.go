@@ -9,19 +9,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
 
-var privileged = []string{"reboot", "safe-mode-off", "uninstall", "rollback", "setup", "source-add", "source-probe", "source-remove", "login-start",
-	"login-cancel", "token-add", "token-remove", "web", "logs", "code-add", "code-remove", "uplink-prefer", "usb-phone", "wifi-enable", "wifi-5ghz",
-	"wifi-scan", "wifi-connect", "wifi-forget", "proxy-set", "stats"}
+var privileged = []string{"home-list", "home-preview", "home-queue", "home-cancel", "reboot", "safe-mode-off", "uninstall", "rollback", "setup", "cancel", "source-add", "source-probe", "source-remove", "login-start",
+	"login-cancel", "token-add", "token-remove", "web", "logs", "logs-save", "logs-read", "code-add", "code-remove", "uplink-prefer", "usb-phone", "wifi-enable", "wifi-5ghz",
+	"wifi-scan", "wifi-connect", "wifi-forget", "proxy-set", "dns-set", "dns-test", "stats"}
 
 var changes = []string{"install", "uninstall", "rollback", "setup"}
 
@@ -39,6 +41,14 @@ func ssidOK(v any) bool {
 // uplinkOp: a request's ctl.sock request, built from the Store's fields only, or why it is refused.
 func uplinkOp(r O) (O, string) {
 	switch r["op"] {
+	case "dns-test":
+		return O{"op": "dns-test"}, ""
+	case "dns-set":
+		server := dnsAddress(str(r, "server"))
+		if server == "" {
+			return nil, "Enter a valid IPv4 address"
+		}
+		return O{"op": "dns-set", "server": server}, ""
 	case "uplink-prefer":
 		if k, ok := r["kind"].(string); ok && kindRe.MatchString(k) {
 			return O{"op": "prefer", "kind": k}, ""
@@ -118,6 +128,11 @@ func (u *updater) handle(req O, reply replyFn, c *client) any {
 		return idOr("rollback needs an id", func(id string) any { return u.requestRollback(id) })
 	case "setup":
 		return idOr("setup needs an id", func(id string) any { return u.requestSetup(id) })
+	case "cancel":
+		if req["all"] == true {
+			return u.requestCancel("", true)
+		}
+		return idOr("cancel needs an id", func(id string) any { return u.requestCancel(id, false) })
 	case "hello":
 		u.hello(req, c)
 		return answeredLater
@@ -146,9 +161,15 @@ func (u *updater) handle(req O, reply replyFn, c *client) any {
 		return u.setProxy(req["url"])
 	case "stats":
 		return u.setStats(req)
+	case "home-list", "home-preview", "home-queue", "home-cancel":
+		return u.homes(req, reply)
 	case "logs":
 		return u.logs(req, reply)
-	case "uplink-prefer", "wifi-enable", "wifi-5ghz", "usb-phone", "wifi-scan", "wifi-connect", "wifi-forget":
+	case "logs-save":
+		return u.logsSave()
+	case "logs-read":
+		return u.logsRead(req, reply)
+	case "dns-set", "dns-test", "uplink-prefer", "wifi-enable", "wifi-5ghz", "usb-phone", "wifi-scan", "wifi-connect", "wifi-forget":
 		return u.uplinkRequest(req, reply)
 	}
 	return "unknown op " + jsStr(req["op"])
@@ -198,6 +219,9 @@ func (u *updater) sourceAdd(req O, want string) any {
 		d, err := checkStored(O{"id": u.freeSourceID(want, jsStr(req["url"])), "type": "https", "url": req["url"]})
 		if err != nil {
 			return "url must be https://"
+		}
+		if b := blockedHost(d); b != "" {
+			return b + " is blocked"
 		}
 		for _, s := range u.stored {
 			if s["url"] == req["url"] {
@@ -298,6 +322,17 @@ func (u *updater) sourceRemove(id string) any {
 	if err := u.saveSources(list); err != nil {
 		return err.Error()
 	}
+	u.forgetSource(def)
+	u.log(fmt.Sprintf("source %s: removed", id))
+	u.changed()
+	return nil
+}
+
+// forgetSource: what the updater keeps for a source no longer stored: its
+// runtime, codes, cached listing and files, and the origins it gave. An
+// installed component stays, its origin marked removed.
+func (u *updater) forgetSource(def O) {
+	id := str(def, "id")
 	delete(u.src, id)
 	u.tokenIDs.Delete(id)
 	u.withCodes(func() {
@@ -318,9 +353,29 @@ func (u *updater) sourceRemove(id string) any {
 		}
 	}
 	u.saveOrigins()
-	u.log(fmt.Sprintf("source %s: removed", id))
-	u.changed()
-	return nil
+}
+
+// dropBlockedSources: stored sources on a blocked host are removed at start.
+func (u *updater) dropBlockedSources() {
+	var keep, gone []O
+	for _, s := range u.stored {
+		if blockedHost(s) != "" {
+			gone = append(gone, s)
+		} else {
+			keep = append(keep, s)
+		}
+	}
+	if len(gone) == 0 {
+		return
+	}
+	if err := u.saveSources(keep); err != nil {
+		u.log("sources: " + err.Error())
+		u.stored = keep
+	}
+	for _, def := range gone {
+		u.forgetSource(def)
+		u.log(fmt.Sprintf("source %s: removed (%s is blocked)", str(def, "id"), blockedHost(def)))
+	}
 }
 
 // validateTokens: what GitHub says of each token. Locked.
@@ -632,6 +687,47 @@ func (u *updater) setStats(req O) any {
 	return nil
 }
 
+// statsRepo: the public repo installed component id came from, "" for any other source.
+func (u *updater) statsRepo(id string) string {
+	return u.publicRepo(str(obj(u.origins[id]), "source"))
+}
+
+// statsFailed: a failure of component id from public repo repo for the
+// statistics, the names of every other source (removed ones too) taken out.
+func (u *updater) statsFailed(id, repo, message string, save bool) {
+	if u.conf["stats_url"] == "" || repo == "" {
+		return
+	}
+	// longest first, so a shorter name (a host, a stick's root) leaves nothing of a
+	// longer one; names under 3 bytes stay, as they would take letters out of words
+	names := map[string]bool{}
+	add := func(label string) {
+		names[label] = true
+		if l, err := url.Parse(label); err == nil {
+			names[l.Hostname()] = true
+		}
+	}
+	for _, d := range u.defs() {
+		if u.publicRepo(str(d, "id")) == "" {
+			add(sourceLabel(d))
+		}
+	}
+	for _, o := range u.origins {
+		add(str(obj(o), "removed"))
+	}
+	var sorted []string
+	for n := range names {
+		if len(n) >= 3 {
+			sorted = append(sorted, n)
+		}
+	}
+	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
+	for _, n := range sorted {
+		message = strings.ReplaceAll(message, n, "<source>")
+	}
+	u.stats.failed(id, repo, message, save)
+}
+
 func (u *updater) publicRepo(sourceID string) string {
 	for _, d := range u.stored {
 		if d["id"] == sourceID {
@@ -664,33 +760,23 @@ func (u *updater) lists(id, unit string) bool {
 
 func (u *updater) statsInfo() O {
 	own := append(append([]string(nil), storeTools...), u.conf["store_app"])
-	apps := []any{}
-	for _, id := range sortedKeys(u.origins) {
-		if contains(own, id) {
-			continue
+	src := map[string]string{}
+	apps, named, patches := []any{}, []any{}, []any{}
+	for _, r := range u.statsNamed() {
+		src[r.id] = r.src
+		named = append(named, O{"id": r.id, "src": r.src})
+		if v := u.installedVersion(r.id, ""); v != "" && !contains(own, r.id) {
+			apps = append(apps, O{"id": r.id, "v": v, "src": r.src})
 		}
-		o := str(obj(u.origins[id]), "source")
-		src := ""
-		if u.lists(o, id) {
-			src = u.publicRepo(o)
+		if v := u.installedVersion(r.id, "tool"); v != "" {
+			if rep := patchReport(u.conf, r.id); rep != nil {
+				patches = append(patches, O{"tool": r.id, "v": v, "src": r.src, "report": rep})
+			}
 		}
-		if src == "" {
-			continue
-		}
-		if v := u.installedVersion(id, ""); v != "" {
-			apps = append(apps, O{"id": id, "v": v, "src": src})
-		}
-	}
-	from := func(id string) string {
-		if u.origins[id] == nil {
-			return "installer"
-		}
-		return u.publicRepo(str(obj(u.origins[id]), "source"))
 	}
 	entry := func(id, v string) any {
-		src := from(id)
-		if src != "" && v != "" {
-			return O{"v": v, "src": src}
+		if src[id] != "" && v != "" {
+			return O{"v": v, "src": src[id]}
 		}
 		return nil
 	}
@@ -702,11 +788,11 @@ func (u *updater) statsInfo() O {
 		}
 	}
 	u_ := obj(u.unit)
-	return O{"hmi": u_["hmi"], "firmware": u_["firmware"],
+	return O{"hmi": u_["hmi"], "firmware": u_["firmware"], "emmc": emmcLife(u.conf), "named": named,
 		"versions": O{"store": version(u.conf["store_app"], "app"), "updater": entry(self, u.version),
 			"deploy": version(confOr(u.conf, "deploy_tool", "mgu-deploy"), "tool"), "render": version("mgu-render", "tool"),
 			"uplink": version(confOr(u.conf, "uplink_tool", "mgu-uplink"), "tool")},
-		"apps": apps, "sources": sources, "mainapp": u.privacyCheck, "uids": u.appUIDs}
+		"apps": apps, "sources": sources, "mainapp": u.privacyCheck, "uids": u.appUIDs, "patches": patches}
 }
 
 // ping: the day's ping, once a check has read a network source. Locked.
@@ -755,13 +841,10 @@ func (u *updater) ping() {
 }
 
 func (u *updater) setWeb(enabled bool) any {
-	if !u.web.has() {
-		return "this updater has no phone page"
-	}
 	u.webEnabled = enabled
 	u.save(filepath.Join(u.conf["state_dir"], "web.json"), fmt.Sprintf(`{"enabled":%v}`, enabled), true)
 	u.web.apply(enabled)
-	u.syncWebURL(false)
+	u.syncWebURL()
 	u.changed()
 	return nil
 }
@@ -800,27 +883,41 @@ func (u *updater) setProxy(v any) any {
 }
 
 func (u *updater) logs(req O, reply replyFn) any {
-	if !u.web.has() {
-		return "this updater has no phone page"
-	}
 	unit, _ := req["unit"].(string)
 	units := webUnits
 	if u.web.stub != nil {
 		units = u.web.stub.units
 	}
-	if !contains(units, unit) {
+	if !contains(webLogs, unit) && !contains(units, unit) {
 		return "no journal for " + jsStr(req["unit"])
 	}
 	lines := numOf(req["lines"])
 	if u.web.stub != nil {
-		reply(O{"type": "logs", "unit": unit, "text": fmt.Sprintf("journal of %s, %s lines", unit, jsNum(lines))})
+		text := fmt.Sprintf("journal of %s, %s lines", unit, jsNum(lines))
+		if contains(webLogs, unit) {
+			text = unit + " log"
+		}
+		reply(O{"type": "logs", "unit": unit, "text": text})
 		return answeredLater
 	}
+	uplinkStatus, registry, uids := u.conf["uplink_status"], registryDir(u.conf), u.appUIDs
 	go func() {
 		defer logPanic("logs")
 		var text string
 		err := safeCall("logs", func() (err error) {
-			text, err = journal(unit, lines)
+			if contains(webLogs, unit) {
+				// one at a time: each holds megabytes while it is made
+				webLogMu.Lock()
+				defer webLogMu.Unlock()
+			}
+			switch unit {
+			case sysReportUnit:
+				text = systemReport(uplinkStatus, registry, uids)
+			case bootJournalUnit:
+				text, err = bootJournal()
+			default:
+				text, err = journal(unit, lines)
+			}
 			return err
 		})
 		u.locked(func() {
@@ -867,6 +964,9 @@ func (u *updater) readUplink() bool {
 		pref = ""
 	}
 	up := O{"device": orNull(st["device"]), "state": orNull(st["state"]), "error": orNull(st["error"]), "preferred": pref, "wifi": wifi}
+	if server := str(st, "dns"); server != "" {
+		up["dns"] = dnsName(server)
+	}
 	if b, ok := st["usbPhone"].(bool); ok {
 		up["usbPhone"] = b
 	}
@@ -890,6 +990,18 @@ func (u *updater) uplinkRequest(req O, reply replyFn) any {
 	u.log(fmt.Sprintf("uplink: %s%s", jsStr(req["op"]), extra))
 	path := confOr(u.conf, "uplink_ctl", "/run/mgu-uplink/ctl.sock")
 	op := req["op"]
+	dns := op == "dns-set" || op == "dns-test"
+	lease := u.conf["lease"]
+	if dns {
+		if str(obj(u.uplink), "dns") == "" {
+			return "DNS settings unavailable"
+		}
+		if u.dnsTest == "checking" {
+			return "Check in progress"
+		}
+		u.dnsTest = "checking"
+		u.changed()
+	}
 	go func() {
 		defer logPanic("uplink request")
 		e := func() (e string) {
@@ -899,6 +1011,17 @@ func (u *updater) uplinkRequest(req O, reply replyFn) any {
 					e = internalError
 				}
 			}()
+			if dns && msg["server"] != "network" {
+				stamp, err := u.fetcher.testDNS(lease, str(msg, "server"))
+				if err != nil {
+					u.log(fmt.Sprintf("DNS check: %v", err))
+					return "Cannot connect to GitHub"
+				}
+				if op == "dns-test" {
+					return ""
+				}
+				msg["lease"] = stamp
+			}
 			c, err := net.DialTimeout("unix", path, time.Duration(uplinkWaitMs)*time.Millisecond)
 			if err != nil {
 				if os.IsNotExist(err) || errorsIs(err, syscall.ENOENT) || errorsIs(err, syscall.ECONNREFUSED) {
@@ -934,6 +1057,19 @@ func (u *updater) uplinkRequest(req O, reply replyFn) any {
 			}
 		}()
 		u.locked(func() {
+			if dns {
+				u.dnsTest = ""
+				if op == "dns-test" && e == "" {
+					u.dnsTest = "connected"
+					u.after(5*time.Second, func() {
+						if u.dnsTest == "connected" {
+							u.dnsTest = ""
+							u.changed()
+						}
+					})
+				}
+				u.changed()
+			}
 			if e != "" {
 				u.log(fmt.Sprintf("uplink: %s refused: %s", jsStr(op), e))
 				reply(O{"type": "error", "op": op, "error": e})
@@ -941,6 +1077,9 @@ func (u *updater) uplinkRequest(req O, reply replyFn) any {
 			}
 			if u.readUplink() {
 				u.changed()
+			}
+			if op == "dns-set" {
+				u.check(false, false, false)
 			}
 			reply(u.state())
 		})

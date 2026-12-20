@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+## 0.8.48
+
+- App installs can reclaim abandoned package copies on the system partition when the deploy tool can identify the interrupted write.
+- Deployment history keeps stock, the three latest snapshots and any snapshot needed for recovery. App and tool rollback versions are separate.
+- Install errors name the system or data partition that lacks space or free inodes.
+
+## 0.8.47
+
+- iDrive 8: oapcontroller's wipe of every app after three MainApp-21 crashes in a row keeps our apps (registry entries, uids, homes and data, driver-profile data, ACLs and tiles); BMW's apps are wiped and installed again. Only the first wipe of a crash row keeps them, and the deletion at the next start after a wipe cut short only when that wipe kept them; a factory reset and every uninstall remove them. The deploy tool sets the guard up on iDrive 8 at its install and at `status` as root, active from the next start; it loads only when the head unit has everything it relies on, is off in safe mode, and `remove-all` takes it out. `status --json` reports it as `wipe_guard` (`state`: `active`, `off` or `pending`, and `reason`).
+- A `status` that puts several names back in recmgr's list (the tools', the safe mode guard's, the crash wipe guard's, after a firmware update gave the stock list back) adds them all in one go; none drops another.
+
+## 0.8.46
+
+- iDrive 8: the provisioning fallback gives our apps what their das lines give them under any provisioning: under BMW's backend provisioning (after **Update apps and services**) each app of ours with its package in place is also listed in `installable_apps` to be installed from that package. MainApp-21 installs an app of ours again at its start when it is not registered, after its supervisor wiped every app or a registry entry was lost, and a queued update goes in at the next start.
+- iDrive 8: the fallback's in-place changes stop for the rest of the boot only when MainApp-21 dies during one of them or within a minute after one, and the tiles stay in any case. A MainApp-21 that restarts for any other reason (the head unit going to sleep soon after waking, say) keeps them on. `status` reports why in-place changes stopped as `mainapp_guard`.
+- iDrive 8: an app of ours whose registry entry does not parse counts as not registered, so it is installed again.
+- The Store, when lost from the app manager and held after its automatic repair, is tried again at the next start of the head unit instead of waiting to be installed from the Store.
+- `mgu-install.js` asks for root's SSH key when the head unit refuses the keys ssh offers by itself, or `--identity` names no file: the SSH root tool (idrive7-8-ssh-root) or the key, in Windows' file dialog or dragged onto the terminal. It uses the key the tool saved and prints its path for `--identity`.
+
+## 0.8.45
+
+- On iDrive 7, tool maintenance keeps the files needed to restore an interrupted Store app update at boot. Duplicate UID claims block cleanup and data moves for the affected apps. Status lists UID claims and identifies unfinished installs.
+
+- `mgu-install.js` keeps a log of every run on the computer (`%LOCALAPPDATA%\mgu-store\logs` on Windows, `~/.cache/mgu-store/logs` elsewhere, the newest 20), names it on its first line and again when the run fails.
+- `mgu-install.js first-install`: a head unit that stops answering during the install is noticed within about a minute, and the run says whether the head unit restarted, the install continues on it by itself, the install may not have finished, or the head unit does not answer, and exits 1. An install already running on the head unit is waited for, saying so, before anything is sent.
+- `mgu-install.js`: a download that fails or gets no data for 30 s is tried again, three times in all.
+
+## 0.8.44
+
+- First installs check available storage, prevent overlapping uploads and clean up interrupted transfers. App and tool installs check room for unpacking, backups and installation.
+- Storage status includes available bytes and free inodes. The boot guard can release 64 MiB of reserved space when storage is critically low.
+
+## 0.8.43
+
+- Safe mode: a restart one of our tools asked for (the Store's, an install's) never counts as a failed start, also on a head unit with `hddmgr`, where `/var/opt` can be read-only before the guard notes the shutdown. Three such restarts in a row, each within 5 minutes of its start, leave our tools running.
+- Comments in the source only; no change on the unit.
+
 ## 0.8.42
 
 - `install --older` installs an app older than the installed one, its data carried over, as a rollback does; the updater uses it when the app's source wants that version.

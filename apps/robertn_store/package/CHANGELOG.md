@@ -2,6 +2,61 @@
 
 ## Unreleased
 
+Upstream merge of 2026-12-20 (upstream up to Store 0.9.63): mgu-updater 0.8.91,
+mgu-render 0.8.2, mgu-uplink 0.7.31, app-privacy 1.8.1, mgu-deploy 0.8.48 and the new
+mgu-store-fonts 1.0.0. Language fonts move to the data partition; Settings → Storage
+shows System and Data apart and warns when system space runs low; mgu-render fits apps
+and touch to smaller iDrive 7 displays; the updater blocks catalogs on mgu-store.com;
+the installer's downloads time out when idle and are tried again (replaces TJM's own
+retry). TJM names, texts, sources and the empty usage-statistics address are kept.
+
+## 0.9.63
+
+- Language fonts install separately on the data partition to save system space. All languages remain available offline.
+- Settings → Storage shows System and Data side by side. Low system space or file slots trigger a warning on the Store home page and in Settings.
+
+## 0.9.62
+
+- Restart head unit, Remove and Undo update say why when they fail, instead of closing with nothing done.
+
+## 0.9.61
+
+- Settings → Save logs keeps the Store's logs on the head unit, so they survive a restart. Download them later from the phone page's Logs.
+
+## 0.9.60
+
+- Names with accented, Cyrillic or Greek letters, like a Slovak Wi-Fi network, are drawn whole when the display language doesn't use those letters. They no longer show "?".
+
+## 0.9.59
+
+- Settings has larger touch targets. Wi-Fi controls sit above the network list. Preferred connection, DNS and Proxy are under Network options.
+- Sources brings repositories, web catalogs and USB together. The USB card stays visible between drives. Browse and install apps and tools in Store.
+- Add source shows the channels available for a GitHub repository. Choose Branch to browse or search its branches.
+
+## 0.9.58
+
+- Check now in Settings and Check for updates on the widget screen are disabled while the Store checks for updates.
+
+## 0.9.57
+
+- Settings → DNS lets you test your connection, choose a provider or enter an IPv4 address with a compatible Internet uplink. Network (recommended) restores the network’s own servers even while offline.
+
+## 0.9.56
+
+- The funnel beside Tools filters All, Apps and Tools by one or more sources. Update counts and Update all cover every source.
+
+## 0.9.55
+
+- The Store clears the error from a refused Wi-Fi request when the Wi-Fi link changes.
+
+## 0.9.54
+
+- Settings shows storage use, remaining file slots and app ID counts with a compatible updater. The Store warns when storage or file slots run low or no app IDs are free.
+
+## 0.9.53
+
+- Cancel on the page of an app or tool whose install, update, removal, Undo update or Set up waits; while any wait, Installed offers Cancel all in Update all's place. The one that runs goes on.
+
 ## 0.9.52
 
 Upstream merges of 2026-11-28, 2026-12-02, 2026-12-08 and 2026-12-09: Store

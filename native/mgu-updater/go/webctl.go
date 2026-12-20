@@ -10,7 +10,7 @@ package main
 // router in on web_port (pagePort). With a phone or Wi-Fi uplink that
 // address comes first in urls; with any other uplink, the car's Wi-Fi.
 //
-// The server child: stdin {"token","port","socket","secret","logFile","logUid"}
+// The server child (webserve.go, `mgu-updaterd web-serve`): stdin {"token","port","socket","secret","logFile","logUid"}
 // first, then {"addr","uplink":{"addr","from"}|null} whenever either
 // changes; stdout {"listening":[...],"error"} and {"log"}. It exits when its
 // stdin closes.
@@ -31,7 +31,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -105,11 +104,6 @@ type webStub struct {
 func newWebCtl(u *updater) *webCtl {
 	return &webCtl{u: u, status: O{"enabled": false, "urls": []any{}, "error": nil}}
 }
-
-func (w *webCtl) jsFile() string { return filepath.Join(jsDir(), "web.js") }
-
-// has: this updater has a phone page.
-func (w *webCtl) has() bool { return w.stub != nil || exists(w.jsFile()) }
 
 var urlTokenRe = regexp.MustCompile(`#.*`)
 
@@ -306,7 +300,7 @@ func (w *webCtl) update(r *webRun) {
 	if toJSON(next) != toJSON(w.status) {
 		w.status = next
 		w.u.changed()
-		w.u.syncWebURL(false)
+		w.u.syncWebURL()
 	}
 }
 
@@ -325,7 +319,8 @@ func (w *webCtl) links(r *webRun) O {
 }
 
 func (w *webCtl) spawn(r *webRun) {
-	c := exec.Command(nodePath(w.u.conf), w.jsFile(), "serve")
+	self, _ := selfBinary() // none: Start fails and the server is started again later
+	c := exec.Command(self, "web-serve")
 	c.Dir = "/"
 	c.Env = []string{}
 	c.Stderr = os.Stderr
@@ -455,7 +450,7 @@ func (w *webCtl) apply(enabled bool) {
 		st.calls = append(st.calls, O{"on": enabled, "uid": u.conf["web_uid"], "gid": u.conf["web_gid"]})
 		st.enabled = enabled
 		u.changed()
-		u.syncWebURL(false)
+		u.syncWebURL()
 		return
 	}
 	w.stopRun()
@@ -469,7 +464,7 @@ func (w *webCtl) apply(enabled bool) {
 				u.log("web: " + err.Error())
 			}
 		})
-		u.syncWebURL(false)
+		u.syncWebURL()
 		return
 	}
 	tb := make([]byte, 16)

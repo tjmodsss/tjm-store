@@ -48,8 +48,8 @@
  * screens the drawn keyboard's page, _type) for owner/repo, a
  * github.com address of a repo (.../tree/<branch>: that branch) or another
  * https address (a catalog), and adds it. A repo without a branch is first
- * asked about ("source-probe"): it is added on the one thing it has, else
- * its page lists what it has (Releases, Tags, its branches) to pick from,
+ * asked about ("source-probe"). Its page lists its channels (Releases, Tags, Branch)
+ * with branch names under Branch,
  * or, while no account reaches it, Sign in with GitHub and Add token. A USB
  * stick's sources the updater lists by itself. Accounts has a status line (a token being checked, added
  * or refused), lists the updater's tokens, each with the sources it reads; a
@@ -81,13 +81,13 @@ const { UpdaterClient } = require('./client.js');
 const i18n = require('./i18n.js');
 const { qrPng } = require('./qr.js');
 const { Drawn, DEPTHS } = require('./store_drawn.js');
-const { typeKey, wifiOf, proxyOf, statsOf, restartShown, canRestart, offerTag, wifiLine, wifiNets, netLine, bandNote, scanningOf,
+const { typeKey, wifiOf, dnsOf, dnsLabel, dnsView, proxyOf, statsOf, restartShown, canRestart, offerTag, wifiLine, wifiNets, netLine, bandNote, scanningOf,
     GROUPS, groupLabel, groupInUse, preferStatus } = require('./store_ui.js');
 const { PHASE, percent, rowState, rowAction, groupState, statusLine, sourceLabel, sourceState,
     sourcesState, sourceActions, sourceChannel, sourceAccount, tokenLabel, tokenState, tokenSources, accountsState,
     loginStatus, loginCode, phoneState, phoneAddress, parseSource, pickOptions, probeStatus, neededBy, sourcesMessage, tokenMessage,
     removable, requiredAlone, undoable, withSources, listed, localized, proxyUrlError, setClusterTime,
-    offersOf, offerFor, codeLabel, codeState, codeMessage } = require('./store_view.js');
+    offersOf, offerFor, codeLabel, codeState, codeMessage, actionRefusal } = require('./store_view.js');
 
 const logger = logging.getSDKLogger();
 const tr = i18n.t;
@@ -126,7 +126,7 @@ const HMI_CONTEXTS = [['de.bmw.infotainment.hmi.hmicontext.HMIContext', 'HMI_CID
 const UPLINK_OPS = ['uplink-prefer', 'usb-phone', 'wifi-enable', 'wifi-5ghz', 'wifi-scan', 'wifi-connect', 'wifi-forget'];
 
 /* The drawn screens' host states and their proxies (tools/gen_rhmi.js). */
-const PROXIES = [48, 24, 12];
+const PROXIES = [50, 48, 12];
 const HOST_NAMES = { layer: 'Layer', embed: 'Embed' };
 const hostName = (mode, depth) => `ST_OnlineApps_Store${HOST_NAMES[mode]}${depth}`;
 const proxyName = (mode, depth, i) => `store${HOST_NAMES[mode]}${depth}P${i}`;
@@ -157,6 +157,7 @@ const S = {
     offer: 'ST_OnlineApps_StoreOffer',
     codeRemove: 'ST_OnlineApps_StoreCodeRemove',
     wifi: 'ST_OnlineApps_StoreWifi',
+    dns: 'ST_OnlineApps_StoreDNS',
     prefer: 'ST_OnlineApps_StorePrefer'
 };
 const LISTS = {
@@ -188,6 +189,7 @@ const C = { status: 'storeStatus', safeModeOff: 'storeSafeModeOff', check: 'stor
     codeName: 'storeCodeName', codeRemoveCancel: 'storeCodeRemoveCancel', codeRemoveConfirm: 'storeCodeRemoveConfirm',
     offerName: 'storeOfferName', offerCode: 'storeOfferCode', offerNote: 'storeOfferNote',
     offerQr: 'storeOfferQr', offerQrLabel: 'storeOfferQrLabel', offerDesc: 'storeOfferDesc',
+    navDNS: 'storeNavDNS', dnsStatus: 'storeDNSStatus', dnsList: 'storeDNSList',
     navWifi: 'storeNavWifi', navPrefer: 'storeNavPrefer', wifiStatus: 'storeWifiStatus', wifiNote: 'storeWifiNote',
     wifiPower: 'storeWifiPower', wifi5: 'storeWifi5', wifiScan: 'storeWifiScan', wifiList: 'storeWifiList',
     preferStatus: 'storePreferStatus', preferList: 'storePreferList', preferUsbPhone: 'storePreferUsbPhone' };
@@ -234,6 +236,12 @@ function readSecret(fresh) {
     const value = readFile(SECRET_FILE).trim() || null;
     secretCache = { value, at: now, mtime, size: st.size, ino: st.ino };
     return value;
+}
+
+/* Why a privileged request was not sent: the updater's secret is here but
+ * the updater did not take the request, or there is no secret. */
+function notSentWhy() {
+    return readSecret() ? 'updater not running' : 'no updater secret';
 }
 
 /* The HMI reads pictures as another user: QR codes live in a world-readable
@@ -325,7 +333,7 @@ class Store extends OnlineApp {
         this._stateOf = null;
         this._showing = {};             // state name -> what waits for it to show (_shown)
         this._startValuesSent = false;  // the start has sent its first screen's starting values
-        this._rows = { app: [], tool: [], source: [], token: [], pick: [], code: [], wifi: [], prefer: [] };
+        this._rows = { app: [], tool: [], source: [], token: [], pick: [], code: [], wifi: [], prefer: [], dns: [] };
         this._sizing = {};              // lists whose row count is being set
         this._sourceId = null;          // the source whose page is open
         this._removingSource = null;    // the source this Store asked the updater to remove
@@ -351,9 +359,12 @@ class Store extends OnlineApp {
         this._spelling = false;         // the HMI's speller is up
         this._spellerSeq = 0;           // the _spell whose HMI speller is up
         this._typing = null;            // the drawn keyboard's page up: { page, resolve, under (the page it took the place of) }
-        this._uplinkNote = null;        // the refusal of the last Wi-Fi or preferred-connection request
+        this._uplinkNote = null;        // { text, wifi: true for a refused Wi-Fi request }
+        this._wifiLink = null;          // the last link reported, across gaps while the uplink restarts
         this._proxyNote = null;         // why the last proxy change was refused
-        this._removeNote = null;        // the updater's refusal of the last Remove: { id, error, by }
+        this._logsNote = null;          // why the last Save logs was refused
+        this._actionNote = null;        // why the last Remove or Undo update failed: { id, op ('uninstall', 'rollback'), error, by }
+        this._restartNote = null;       // why the last Restart head unit failed
         this._offer = null;             // the offer whose widget page is open: { source, id }
         this._codeId = null;            // the code the Remove licence code confirm step names (of _sourceId)
         this._codeNote = null;          // the last code's progress or refusal: { source, text, error }
@@ -384,6 +395,12 @@ class Store extends OnlineApp {
         });
         this._drawn.on('mode', (mode) => this._useUi(mode || 'widgets'));
         this._drawn.on('page-focus', (page) => {
+            // The HMI accepts the picker's close only after the branch page has given back focus.
+            if (page.name === 'pick' && (!this._pick || this._pick.selected)) {
+                this._endPick();
+                this._drawn.pop();
+                return;
+            }
             this._focusedPage = `drawn:${page.name}`;
             this._render();
         });
@@ -405,9 +422,21 @@ class Store extends OnlineApp {
             clearTimeout(this._awayTimer);
             this._awayTimer = null;
             this._connected = true;
+            // the updater's own word on restarting replaces the Store's, and once it is back "updater not running" is past
+            if (reconnecting || st.rebooting || st.rebootError) {
+                this._restartNote = null;
+            }
             if (reconnecting || st !== this._stRaw) {
+                const link = st.uplink && st.uplink.wifi && st.uplink.wifi.link;
+                if (link) {
+                    if (this._uplinkNote && this._uplinkNote.wifi && this._wifiLink && link !== this._wifiLink) {
+                        this._uplinkNote = null;
+                    }
+                    this._wifiLink = link;
+                }
                 this._stRaw = st;
                 this._st = localized(st);
+                this._drawn.setSources(st.sources);
             }
             this._tokenAdded(st);
             this._codeAdded(st);
@@ -430,6 +459,7 @@ class Store extends OnlineApp {
             const away = () => {
                 this._awayTimer = null;
                 this._connected = false;
+                this._drawn.setSources([]);
                 this._render();
             };
             this._probeFailed('updater not running');
@@ -471,15 +501,29 @@ class Store extends OnlineApp {
             } else if (forOp === 'source-probe' && this._pick && !this._pick.probe) {
                 this._probed({ type: 'probe', repo: this._pick.repo, status: 'refused', error: String(msg) });
             } else if (UPLINK_OPS.indexOf(forOp) >= 0) {
-                this._uplinkNote = String(msg);
+                this._uplinkNote = { text: String(msg), wifi: forOp.startsWith('wifi-') };
                 this._render();
             } else if (forOp === 'uninstall') {
                 // the component that needs it, by the untranslated title the updater names it with
                 const by = (this._stRaw && this._stRaw.components || []).find((c) => c.title === neededBy(msg));
-                this._removeNote = { id: this._removeId, error: String(msg), by: by ? by.id : null };
+                this._actionNote = { id: this._removeId, op: forOp, error: String(msg), by: by ? by.id : null };
+                this._render();
+            } else if (forOp === 'rollback') {
+                this._actionNote = { id: this._undoId, op: forOp, error: String(msg), by: null };
+                this._render();
+            } else if (forOp === 'reboot' && !(this._st && this._st.rebootError === msg)) {
+                // the refusals rebootError carries go with it; the Store keeps the others
+                this._restartNote = String(msg);
+                this._render();
+            } else if (forOp === 'dns-set' || forOp === 'dns-test') {
+                this._dnsNote = msg === 'Enter a valid IPv4 address' ? tr("Enter a valid IPv4 address")
+                    : msg === 'Cannot connect to GitHub' ? tr("Cannot connect to GitHub") : tr("Failed, retry");
                 this._render();
             } else if (forOp === 'proxy-set') {
                 this._proxyNote = String(msg);
+                this._render();
+            } else if (forOp === 'logs-save') {
+                this._logsNote = String(msg);
                 this._render();
             } else if (forOp === 'token-add' && this._tokenAdding) {
                 this._endTokenAdd({ kind: 'refused', error: String(msg) });
@@ -734,9 +778,12 @@ class Store extends OnlineApp {
             }
         });
         removeStaleQr();
-        this._bind(C.check, () => this._send({ op: 'check' }));
+        this._bind(C.check, () => this._checkNow());
         this._bind(C.safeModeOff, () => this._privileged({ op: 'safe-mode-off' }));
-        this._bind(C.restart, () => this._openState(S.restart));
+        this._bind(C.restart, () => {
+            this._restartNote = null;
+            this._openState(S.restart);
+        });
         this._bind(C.restartCancel, () => this._closeState(S.restart));
         this._bind(C.restartConfirm, () => this._restart());
         KINDS.forEach((kind) => {
@@ -776,6 +823,14 @@ class Store extends OnlineApp {
         this._bind(C.phoneToggle, () => this._togglePhone());
         // Wi-Fi and the preferred connection: the drawn screens' presses (_act)
         this._bind(C.navWifi, () => this._openUplinkPage('wifi'));
+        this._bind(C.navDNS, () => {
+            this._dnsNote = null;
+            this._openState(S.dns);
+        });
+        this._bind(C.dnsList, (row) => {
+            const act = this._rows.dns[row];
+            if (act) this._act(act);
+        });
         this._bind(C.navPrefer, () => this._openUplinkPage('prefer'));
         this._bind(C.wifiPower, () => this._act({ do: 'wifi-power' }));
         this._bind(C.wifi5, () => this._act({ do: 'wifi-5ghz' }));
@@ -981,8 +1036,10 @@ class Store extends OnlineApp {
         return { st: this._connected ? this._st : null, connected: this._connected && !!this._st, secret: !!readSecret(),
             version: this._version(), note: this._sourcesNote, login: this._login,
             webText: web && web.enabled && onPhone ? readFile(WEB_URL_FILE) : '', accountsNote: this._accountsNote,
-            pick: this._pick && { repo: this._pick.repo, probe: this._pick.probe, tokenNote: !!this._pick.tokenNote },
-            uplinkNote: this._uplinkNote, proxyNote: this._proxyNote, removeNote: this._removeNote, codeNote: this._codeNote, language: i18n.language() };
+            pick: this._pick && { repo: this._pick.repo, probe: this._pick.probe, query: this._pick.query,
+                selected: this._pick.selected, searchError: this._pick.searchError, tokenNote: !!this._pick.tokenNote },
+            uplinkNote: this._uplinkNote && this._uplinkNote.text, dnsNote: this._dnsNote, proxyNote: this._proxyNote, actionNote: this._actionNote, restartNote: this._restartNote,
+            logsNote: this._logsNote, codeNote: this._codeNote, language: i18n.language() };
     }
 
     /* A press on the drawn screens (src/store_ui.js acts). */
@@ -995,7 +1052,7 @@ class Store extends OnlineApp {
         case 'tab': this._drawn.setTab(act.tab); break;
         case 'filter': this._drawn.setFilter(act.filter); break;
         case 'back': this._back(); break;
-        case 'check': this._send({ op: 'check' }); break;
+        case 'check': this._checkNow(); break;
         case 'open':
             if (act.page.name === 'source' || act.page.name === 'offer') {
                 this._freshCodeNote();
@@ -1007,12 +1064,17 @@ class Store extends OnlineApp {
             } else if (act.page.name === 'confirm' && act.page.kind === 'account-remove') {
                 this._tokenId = act.page.id;
             } else if (act.page.name === 'app') {
-                this._removeNote = null;
+                this._actionNote = null;
             } else if (act.page.name === 'confirm' && act.page.kind === 'remove') {
                 this._removeId = act.page.id;
-                this._removeNote = null;
+                this._actionNote = null;
             } else if (act.page.name === 'confirm' && act.page.kind === 'undo') {
                 this._undoId = act.page.id;
+                this._actionNote = null;
+            } else if (act.page.name === 'confirm' && act.page.kind === 'restart') {
+                this._restartNote = null;
+            } else if (act.page.name === 'dns') {
+                this._dnsNote = null;
             } else if (act.page.name === 'proxy') {
                 this._proxyNote = null;
             } else if (act.page.name === 'prefer' || act.page.name === 'wifi') {
@@ -1021,6 +1083,8 @@ class Store extends OnlineApp {
             this._drawn.push(act.page);
             break;
         case 'install': this._install(act.id); break;
+        case 'cancel': this._privileged({ op: 'cancel', id: act.id }); break;
+        case 'cancel-all': this._privileged({ op: 'cancel', all: true }); break;
         case 'update-all': {
             // the Store's own update last: it closes the Store
             const ids = (this._connected && this._st ? this._st.components : [])
@@ -1046,6 +1110,7 @@ class Store extends OnlineApp {
         case 'sign-in-cancel': this._cancelSignIn(); break;
         case 'phone': this._togglePhone(); break;
         case 'pick': this._pickChannel(act.channel); break;
+        case 'find-branch': this._findBranch(); break;
         case 'pick-retry': this._probe(); break;
         case 'pick-add-token': this._pickAddToken(); break;
         case 'key': this._key(act.key); break;
@@ -1078,6 +1143,25 @@ class Store extends OnlineApp {
             }
             break;
         }
+        case 'dns-test': this._sendDNS({ op: 'dns-test' }); break;
+        case 'dns-set':
+            if (act.server === 'custom') {
+                const server = dnsOf({ connected: this._connected, st: this._st });
+                this._spell('DNS', (m) => { this._dnsNote = sourcesMessage(m); this._render(); },
+                    { label: tr("Address"), text: /^[0-9]/.test(server) ? server : '', layout: 'text', symbols: true, max: 15 }).then((s) => {
+                    if (s && s.trim()) {
+                        if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(s.trim())) {
+                            this._dnsNote = tr("Enter a valid IPv4 address");
+                            this._render();
+                            return;
+                        }
+                        this._sendDNS({ op: 'dns-set', server: s.trim() });
+                    }
+                });
+            } else {
+                this._sendDNS({ op: 'dns-set', server: act.server });
+            }
+            break;
         case 'proxy-toggle': {
             const p = proxyOf({ connected: this._connected, st: this._st });
             if (p && p.on) {
@@ -1088,6 +1172,10 @@ class Store extends OnlineApp {
             break;
         }
         case 'proxy-edit': this._editProxy(); break;
+        case 'logs-save':
+            logger.info('save logs');
+            this._logsNote = this._privileged({ op: 'logs-save' }) ? null : notSentWhy();
+            break;
         case 'stats-toggle': {
             const s = statsOf({ connected: this._connected, st: this._st });
             if (s) {
@@ -1121,7 +1209,7 @@ class Store extends OnlineApp {
     _uplink(req) {
         this._uplinkNote = null;
         if (!this._privileged(req)) {
-            this._uplinkNote = readSecret() ? 'updater not running' : 'no updater secret';
+            this._uplinkNote = { text: notSentWhy() };
         }
     }
 
@@ -1130,13 +1218,13 @@ class Store extends OnlineApp {
      * HMI's speller), goes to the updater and is not kept. */
     _wifiPassword(ssid) {
         this._uplinkNote = null;
-        this._spell(ssid, (m) => { this._uplinkNote = sourcesMessage(m); this._render(); },
+        this._spell(ssid, (m) => { this._uplinkNote = { text: sourcesMessage(m) }; this._render(); },
             { label: tr("Password"), layout: 'text', symbols: true, go: tr("Connect"), min: 8, max: 63, secret: 'password' }).then((psk) => {
             if (!psk) {
                 return;
             }
             if (!/^[\x20-\x7e]{8,63}$/.test(psk)) {
-                this._uplinkNote = tr("A Wi-Fi password is 8 to 63 letters, digits and symbols");
+                this._uplinkNote = { text: tr("A Wi-Fi password is 8 to 63 letters, digits and symbols") };
                 this._render();
                 return;
             }
@@ -1170,12 +1258,17 @@ class Store extends OnlineApp {
         });
     }
 
+    _sendDNS(req) {
+        this._dnsNote = this._privileged(req) ? null : tr("Unavailable");
+        this._render();
+    }
+
     _setProxy(url) {
         this._proxyNote = null;
         // the address can hold a password: only whether one is set goes to the log
         logger.info(`proxy ${url ? 'set' : 'off'}`);
         if (!this._privileged({ op: 'proxy-set', url })) {
-            this._proxyNote = readSecret() ? 'updater not running' : 'no updater secret';
+            this._proxyNote = notSentWhy();
         }
         this._render();
     }
@@ -1200,6 +1293,12 @@ class Store extends OnlineApp {
             .catch((err) => logger.warn(`closeState ${name} failed: ${err && err.message}`));
     }
 
+    _checkNow() {
+        if (this._connected && this._st && !this._st.catalog.checking) {
+            this._send({ op: 'check' });
+        }
+    }
+
     /* The confirm step's Restart, greyed out while an install runs or waits;
      * the updater refuses it then too, and says why in rebootError. */
     _restart() {
@@ -1209,7 +1308,8 @@ class Store extends OnlineApp {
         }
         this._closePage('restart', isConfirm('restart'));
         logger.info('restart head unit');
-        this._privileged({ op: 'reboot' });
+        this._restartNote = this._privileged({ op: 'reboot' }) ? null : notSentWhy();
+        this._render();
     }
 
     /* Sends a request that needs the updater's secret; without the secret
@@ -1314,6 +1414,7 @@ class Store extends OnlineApp {
             this._setup(row.id);
         } else if (action === 'remove') {
             this._removeId = row.id;
+            this._actionNote = null;
             this._openPage('remove', { name: 'confirm', kind: 'remove', id: row.id });
         }
     }
@@ -1333,7 +1434,10 @@ class Store extends OnlineApp {
         if (row && removable(row, this._st.busy)) {
             const along = Array.isArray(tools) && tools.length ? { tools } : {};
             logger.info(`uninstall ${row.id}${along.tools ? ` with ${tools.join(', ')}` : ''}`);
-            this._privileged(Object.assign({ op: 'uninstall', id: row.id }, along));
+            if (!this._privileged(Object.assign({ op: 'uninstall', id: row.id }, along))) {
+                this._actionNote = { id: row.id, op: 'uninstall', error: notSentWhy(), by: null };
+                this._render();
+            }
         }
     }
 
@@ -1352,7 +1456,10 @@ class Store extends OnlineApp {
         const row = this._component(this._undoId);
         if (row && undoable(row, this._st.busy)) {
             logger.info(`back to ${row.previous}: ${row.id}`);
-            this._privileged({ op: 'rollback', id: row.id });
+            if (!this._privileged({ op: 'rollback', id: row.id })) {
+                this._actionNote = { id: row.id, op: 'rollback', error: notSentWhy(), by: null };
+                this._render();
+            }
         }
     }
 
@@ -1398,7 +1505,7 @@ class Store extends OnlineApp {
             }
             logger.info(`add a code to ${sourceId}`);
             if (!this._connected || !this._st || !this._privileged({ op: 'code-add', source: sourceId, code })) {
-                note({ kind: 'refused', error: readSecret() ? 'updater not running' : 'no updater secret' });
+                note({ kind: 'refused', error: notSentWhy() });
                 return;
             }
             const now = this._source(sourceId);
@@ -1500,7 +1607,7 @@ class Store extends OnlineApp {
             this._removalRefused = false;
             if (!this._privileged({ op: 'source-remove', id: src.id })) {
                 this._removalRefused = true;
-                const error = readSecret() ? 'updater not running' : 'no updater secret';
+                const error = notSentWhy();
                 this._note({ kind: 'refused', op: 'source-remove', error });
             }
         }
@@ -1625,6 +1732,28 @@ class Store extends OnlineApp {
         typing.resolve(text);
     }
 
+    _findBranch() {
+        const pick = this._pick;
+        if (!pick) {
+            return;
+        }
+        const page = this._drawn.top();
+        const filter = (query) => {
+            if (pick !== this._pick || page !== this._drawn.top() || query === undefined) return;
+            if (query !== null) {
+                pick.query = query.trim();
+                page.start = 0;
+            }
+            this._render();
+        };
+        if (pick.query) {
+            filter('');
+        } else {
+            pick.searchError = null;
+            this._spell(tr("Find branch"), (m) => { pick.searchError = sourcesMessage(m); }).then(filter);
+        }
+    }
+
     _addSource() {
         this._note(null);
         this._spell(tr("Add source")).then((text) => {
@@ -1655,7 +1784,7 @@ class Store extends OnlineApp {
             logger.info('add token');
             // the tokens it had are what a new one is told from: only with the updater's state at hand
             if (!this._connected || !this._st || !this._privileged({ op: 'token-add', token })) {
-                this._accountNote({ kind: 'refused', error: readSecret() ? 'updater not running' : 'no updater secret' });
+                this._accountNote({ kind: 'refused', error: notSentWhy() });
                 return;
             }
             const before = new Set((this._st.tokens || []).map((t) => t.id));
@@ -1692,7 +1821,7 @@ class Store extends OnlineApp {
         logger.info(`add source ${source.type === 'github' ? source.repo : '(https)'}` +
             `${source.channel ? ` on ${source.channel}` : ''}`);
         if (!this._privileged(Object.assign({ op: 'source-add' }, source))) {
-            const error = readSecret() ? 'updater not running' : 'no updater secret';
+            const error = notSentWhy();
             this._note({ kind: 'refused', op: 'source-add', error });
         }
     }
@@ -1737,7 +1866,7 @@ class Store extends OnlineApp {
         clearTimeout(pick.answerTimer);
         logger.info(`probe ${pick.repo}`);
         if (!this._privileged({ op: 'source-probe', repo: pick.repo })) {
-            pick.probe = { status: 'refused', error: readSecret() ? 'updater not running' : 'no updater secret' };
+            pick.probe = { status: 'refused', error: notSentWhy() };
         } else {
             pick.answerTimer = setTimeout(() => this._probeFailed('the updater did not answer'), PROBE_MS);
         }
@@ -1791,22 +1920,16 @@ class Store extends OnlineApp {
         }
     }
 
-    /* Once the updater has answered, the focus is back and the drawn
-     * keyboard is not up (its page stays on top): a repo with one
-     * thing to add it on is added on it, one with none as typed; one no
-     * account reaches, or with more to pick from, gets its page; anything
-     * else goes on the status line. */
+    /* Wait for the keyboard to yield focus before opening another host. */
     _showPick() {
         const pick = this._pick;
         if (!pick || pick.open || !pick.probe || this._typing || !(pick.back || this._focusedPage !== null)) {
             return;
         }
         const options = pickOptions(pick.probe);
-        if (options.length === 1) {
-            this._pickChannel(options[0].channel);
-        } else if (!options.length && pick.probe.status === 'ok') {
+        if (!options.length && pick.probe.status === 'ok') {
             this._pickChannel(null);
-        } else if (options.length > 1 || pick.probe.status === 'auth-needed') {
+        } else if (options.length || pick.probe.status === 'auth-needed') {
             pick.open = true;
             clearTimeout(pick.timer);
             this._sourcesNote = '';
@@ -1820,14 +1943,24 @@ class Store extends OnlineApp {
     /* Adds the repo being added on channel (null: none, the updater picks). */
     _pickChannel(channel) {
         const pick = this._pick;
-        if (!pick) {
+        if (!pick || pick.selected || channel === undefined) {
             return;
         }
-        this._endPick();
-        this._note(null);
-        if (pick.open) {
-            this._closePage('pick', isPage('pick'));
+        if (channel === 'branch' || channel === 'cancel') {
+            pick.branches = channel === 'branch';
+            this._render();
+            return;
         }
+        if (this._drawnUi() && this._drawn.top().name === 'branches') {
+            pick.selected = channel.slice('branch:'.length);
+            this._drawn.pop();
+        } else {
+            this._endPick();
+            if (pick.open) {
+                this._closePage('pick', isPage('pick'));
+            }
+        }
+        this._note(null);
         // the repo as GitHub spells it (the speller types capitals first)
         this._sendSource(Object.assign({ type: 'github', repo: (pick.probe && pick.probe.name) || pick.repo }, channel ? { channel } : {}));
     }
@@ -2015,8 +2148,10 @@ class Store extends OnlineApp {
         if (!this._writable(C.status)) {
             return;
         }
-        this._set(C.status, 'Text', connected ? statusLine(st, true) : statusLine(null, false, !!readSecret()), 'Text');
-        this._set(C.check, 'Text', connected && st.catalog.checking ? tr("Checking") : tr("Check for updates"), 'Text');
+        this._set(C.status, 'Text', connected ? statusLine(st, true, true, this._restartNote) : statusLine(null, false, !!readSecret(), this._restartNote), 'Text');
+        const checking = connected && st.catalog.checking;
+        this._set(C.check, 'Text', checking ? tr("Checking") : tr("Check for updates"), 'Text');
+        this._enable(C.check, !checking);
         // the first item that takes the focus: the start screen opens on it
         this._show(C.safeModeOff, connected && !!st.safeMode && !st.busy);
 
@@ -2040,7 +2175,9 @@ class Store extends OnlineApp {
             const offered = connected ? withSources(offersOf(st), st.sources).filter((o) => o.kind === kind) : [];
             this._stateRow(LISTS[kind].nav, tr(LISTS[kind].label), groupState(rows, busy));
             this._show(LISTS[kind].nav, connected);
-            this._renderList(LISTS[kind].list, rows.map((r) => [r.title, rowState(r, busy)])
+            const note = this._actionNote;
+            this._renderList(LISTS[kind].list, rows.map((r) => [r.title,
+                note && note.id === r.id && rowAction(r, busy) === 'remove' ? actionRefusal(note, st.components) : rowState(r, busy)])
                 .concat(offered.map((o) => [o.title, offerTag(o)])));
             this._rows[kind] = rows.map((r) => r.id).concat(offered.map((o) => `${OFFER_ROW}${o.source}\0${o.id}`));
         });
@@ -2092,7 +2229,7 @@ class Store extends OnlineApp {
     /* Wi-Fi and the preferred connection, while the uplink reports its Wi-Fi;
      * without the uplink's state (it restarts) their pages wait. */
     _renderUplink() {
-        const m = { connected: this._connected, st: this._st, uplinkNote: this._uplinkNote };
+        const m = { connected: this._connected, st: this._st, uplinkNote: this._uplinkNote && this._uplinkNote.text };
         const w = wifiOf(m);
         const u = w ? this._st.uplink : null;
         const onOff = (on) => (on ? tr("On") : tr("Off"));
@@ -2101,11 +2238,19 @@ class Store extends OnlineApp {
             this._stateRow(C.navPrefer, tr("Preferred connection"), groupLabel(u.preferred || ''));
             this._stateRow(C.wifiPower, tr("Use Wi-Fi"), onOff(w.enabled));
         }
+        m.dnsNote = this._dnsNote;
+        const dns = dnsOf(m);
+        this._show(C.navDNS, !!dns);
+        if (dns) this._stateRow(C.navDNS, 'DNS', dnsLabel(dns));
+        const page = dnsView(m);
+        this._text(C.dnsStatus, page.status.text);
+        this._renderList(C.dnsList, page.rows.items.map((row) => [row.title, row.sub || (row.right && row.right.startsWith('chip:') ? tr("In use") : '')]));
+        this._rows.dns = page.rows.items.map((row) => row.act);
         this._show(C.navWifi, !!w);
         this._show(C.navPrefer, !!w);
         this._show(C.wifiPower, !!w);
         this._text(C.wifiStatus, w ? wifiLine(w).text : tr("Waiting"));
-        this._text(C.wifiNote, String(this._uplinkNote || (w && (w.error || bandNote(w))) || ''));
+        this._text(C.wifiNote, String(m.uplinkNote || (w && (w.error || bandNote(w))) || ''));
         const on = !!w && w.enabled;
         const five = on && typeof w.allow5ghz === 'boolean';
         if (five) {
@@ -2219,7 +2364,10 @@ class Store extends OnlineApp {
     _renderPick() {
         const pick = this._pick;
         const probe = pick ? pick.probe : null;
-        const options = pickOptions(probe);
+        const options = pickOptions(probe, pick && pick.branches);
+        if (pick && pick.branches) {
+            options.unshift({ label: tr("Cancel"), sub: '', channel: 'cancel' });
+        }
         const auth = !!probe && probe.status === 'auth-needed';
         const status = auth && pick.tokenNote && this._accountsNote.text ? this._accountsNote.text : probeStatus(probe);
         this._text(C.pickStatus, pick ? [(probe && probe.name) || pick.repo, status].filter(Boolean).join(': ') : '');

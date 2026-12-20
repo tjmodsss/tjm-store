@@ -12,6 +12,7 @@
 //	mgu-updaterd write-as <file>     a file written as its reader (serve.go)
 //	mgu-updaterd copy-output ...     a build's declared package copied, as the build uid (build.go)
 //	mgu-updaterd kill-all            every process of the uid it runs as killed (a service uid of the updater)
+//	mgu-updaterd web-serve           the phone page's server, as the web uid (webserve.go)
 package main
 
 import (
@@ -31,6 +32,8 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "recover-home":
+		os.Exit(recoverHomeMain())
 	case "daemon":
 		// the daemon's heap stays small: memory is given back soon after a large download or build
 		debug.SetGCPercent(50)
@@ -50,6 +53,8 @@ func main() {
 		os.Exit(killAllMain())
 	case "verify-chain":
 		os.Exit(verifyChainMain())
+	case "web-serve":
+		os.Exit(webServeMain())
 	case "version":
 		fmt.Println(version)
 	default:

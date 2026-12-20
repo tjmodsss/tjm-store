@@ -159,9 +159,11 @@ function makeCerts() {
 }
 
 /* A DNS server that answers A queries for *.test and the GitHub names with 127.0.0.1. */
+let lastDnsSource;
 function startDns() {
     const s = dgram.createSocket('udp4');
     s.on('message', (q, rinfo) => {
+        lastDnsSource = rinfo.address;
         let i = 12;
         const labels = [];
         while (q[i]) {
@@ -701,13 +703,13 @@ function testShipped() {
     const component = JSON.parse(fs.readFileSync(path.join(ROOT, 'component.json'), 'utf8'));
     const shipped = component.files.map((f) => f.path);
     const file = (p) => component.files.find((f) => f.path === p) || {};
-    ok('shipped: the native updater it builds, the updater.js that runs it under Node, the phone page and the Python builds\' sitecustomize',
+    ok('shipped: the native updater it builds (the phone page in it), the updater.js that runs it under Node and the Python builds\' sitecustomize',
         file('mgu-updaterd').from === 'build/target/mgu-updaterd' && file('mgu-updaterd').mode === '0755' &&
         JSON.stringify(component.build) === '["make","target"]' && file('updater.js').from === 'js/shim.js' &&
         /'mgu-updaterd'/.test(fs.readFileSync(path.join(ROOT, 'js', 'shim.js'), 'utf8')) && shipped.indexOf('py/sitecustomize.py') >= 0 &&
         file('mgu-updater').from === 'bin/mgu-updater' && shipped.indexOf('updater.conf') >= 0, JSON.stringify(shipped));
-    ok('shipped: component.json installs each file it names (web.js once the phone page is in this tree)',
-        component.files.every((f) => f.path === 'web.js' || fs.existsSync(path.join(ROOT, f.from))) && shipped.indexOf('web.js') >= 0);
+    ok('shipped: component.json installs each file it names',
+        component.files.every((f) => f.from === 'build/target/mgu-updaterd' || fs.existsSync(path.join(ROOT, f.from))) && shipped.indexOf('web.js') < 0);
     ok('shipped: the mgu-store GitHub App\'s client id and page', conf.github_client_id === 'Iv23li9nab1iob4a6eyC' &&
         conf.github_app_url === 'https://github.com/apps/mgu-store');
     const { Updater } = require('./native');
@@ -1034,6 +1036,8 @@ function testFetch(certs, pubDir) {
     fs.chmodSync(dl, 0o700);
     fs.writeFileSync(path.join(pubDir, 'payload.bin'), crypto.randomBytes(300000));
     const base = { dns: [`127.0.0.1:${DNS_PORT}`], ca: certs.ca };
+    const lease = path.join(dl, 'lease.json');
+    fs.writeFileSync(lease, JSON.stringify({ dns: base.dns, dnsSource: '127.0.0.2' }));
     seen.length = 0;
     return runFetch(Object.assign({}, base, { url: `https://updates.test:${HTTPS_PORT}/payload.bin`,
         headers: { 'User-Agent': 't' }, dest: path.join(dl, 'a.bin'), maxBytes: 300000 }), FETCH_UID)
@@ -1044,12 +1048,13 @@ function testFetch(certs, pubDir) {
                 fs.statSync(path.join(dl, 'a.bin')).uid === FETCH_UID);
             ok('fetch: reports progress', r.events.some((e) => e.progress !== undefined));
             seen.length = 0;
-            return runFetch(Object.assign({}, base, { url: `https://updates.test:${HTTPS_PORT}/redirect`,
+            return runFetch(Object.assign({}, base, { lease, url: `https://updates.test:${HTTPS_PORT}/redirect`,
                 headers: { 'User-Agent': 't', Authorization: 'Bearer secret', 'MGU-Codes': 'ABCD-1234' }, dest: path.join(dl, 'b.bin') }), FETCH_UID);
         })
         .then((r) => {
             const first = seen.find((s) => s.url === '/redirect');
             const second = seen.find((s) => s.host.indexOf('other.test') === 0);
+            ok('fetch: DNS uses the lease source address', lastDnsSource === '127.0.0.2', lastDnsSource);
             ok('fetch: follows a redirect to another host', r.events.some((e) => e.done));
             ok('fetch: the token goes to the first host', first && first.auth === 'Bearer secret');
             ok('fetch: the token does not follow the redirect', second && second.auth === null, JSON.stringify(second));
@@ -1210,7 +1215,7 @@ function testUidsDaemon() {
                 .catch(() => null)
                 .then(() => ok('uids: a download waits until then', Date.now() - t0 >= 380 && u.fetcher.active === 0));
         })
-        .then(() => updaterJs._setWeb(fs.existsSync(path.join(ROOT, 'js', 'web.js')) ? require('../js/web') : null))
+        .then(() => updaterJs._setWeb(null))
         .catch((e) => ok('uids in the daemon', false, e.stack));
 }
 
@@ -2183,6 +2188,12 @@ function testSources(certs) {
     // the unit's modes: apps reach oap_root only through its group (mgu_persist), their home through their own
     sh(`chown 0:903 ${oap} && chmod 0710 ${oap} && chown 12201:13050 ${path.join(oap, 'oap_13050')} ${storeData} && ` +
         `chmod 0750 ${path.join(oap, 'oap_13050')} && chmod 0770 ${storeData}`);
+    // a copy of the Store a fork's source built beside it (robertn_store2, uid 13051)
+    fs.writeFileSync(path.join(oap, 'oap_12201', 'data', 'apps', 'robertn_store2.json'), JSON.stringify({ userId: 13051 }));
+    const copyData = path.join(oap, 'oap_13051', 'data');
+    mkdirp(copyData);
+    sh(`chown 12201:13051 ${path.join(oap, 'oap_13051')} ${copyData} && chmod 0750 ${path.join(oap, 'oap_13051')} && chmod 0770 ${copyData}`);
+    fs.writeFileSync(path.join(state, 'aliases.json'), JSON.stringify({ 'github:fork/mgu-store:robertn_store': 'robertn_store2' }));
     fs.writeFileSync(path.join(M, 'victim'), 'untouched');
     fs.symlinkSync(path.join(M, 'victim'), path.join(storeData, 'updater-secret'));
     sh(`chown -h 13050:13050 ${path.join(storeData, 'updater-secret')}`);
@@ -2375,6 +2386,9 @@ function testSources(certs) {
                 fst.isFile() && fst.uid === 13050 && (fst.mode & 0o777) === 0o400 && fs.readFileSync(file, 'utf8') === u.secret &&
                 fs.readFileSync(path.join(M, 'victim'), 'utf8') === 'untouched');
             const wst = fs.statSync(conf.web_secret);
+            const cst = fs.lstatSync(path.join(copyData, 'updater-secret'));
+            ok('secret: a copy of the Store built beside it gets it too, its own uid\'s 0400 file',
+                cst.isFile() && cst.uid === 13051 && (cst.mode & 0o777) === 0o400 && fs.readFileSync(path.join(copyData, 'updater-secret'), 'utf8') === u.secret);
             ok('secret: the phone page\'s copy is the web uid\'s 0400 file', wst.uid === 12996 && wst.gid === 12202 &&
                 (wst.mode & 0o777) === 0o400 && fs.readFileSync(conf.web_secret, 'utf8') === u.secret);
             ok('secret: 32 random bytes per start', /^[0-9a-f]{64}$/.test(u.secret) && new Updater({ state_dir: state }).secret !== u.secret);
@@ -3101,13 +3115,9 @@ function testSources(certs) {
                         JSON.stringify([comp('b_stick').error, comp('b_huge').error]));
                     fs.writeFileSync(mounts, 'proc /proc proc rw 0 0\n');
                     u.scanUsb();
-                    return fs.existsSync(path.join(ROOT, 'js', 'web.js')) ? null : priv({ op: 'web', enable: true });
                 });
         })
-        .then((err) => {
-            if (!fs.existsSync(path.join(ROOT, 'js', 'web.js'))) {
-                ok('web: without web.js the op says so and the state has no web', /no phone page/.test(err || '') && !('web' in st()), err);
-            }
+        .then(() => {
             return askRaw(sock, { op: 'status', rid: 'r-1' }).then((msg) => {
                 ok('rid: the direct answer to a request carries its rid', msg.type === 'state' && msg.rid === 'r-1');
                 return askRaw(sock, { op: 'logs', unit: 'mgu-updater', rid: 7 });
@@ -3131,7 +3141,6 @@ function testSources(certs) {
         })
         .then(() => {
             // the phone page's address with its token, in the Store's data folder while it is on
-            const real = fs.existsSync(path.join(ROOT, 'js', 'web.js')) ? require('../js/web') : null;
             const stub = { urls: [], onChange: null, enabled: false, UNITS: ['mgu-updater'],
                 setEnabled(c, on, log, onChange) { this.enabled = on; this.onChange = onChange; return Promise.resolve(); },
                 state() { return { enabled: this.enabled, urls: this.urls.map((x) => x.replace(/#.*/, '')), error: null }; },
@@ -3141,12 +3150,15 @@ function testSources(certs) {
             const file = path.join(storeData, 'web-url');
             stub.urls = ['http://127.0.0.1:8470/#t=aaa', 'http://172.16.222.97:8470/#t=aaa'];
             return priv({ op: 'web', enable: true })
-                .then(() => until(st, () => fs.existsSync(file), 5000, 'web-url written'))
+                .then(() => until(st, () => fs.existsSync(file) && fs.existsSync(path.join(copyData, 'web-url')), 5000, 'web-url written'))
                 .then(() => {
                     const fst = fs.statSync(file);
                     ok('web-url: the hotspot address with the token, the Store\'s own 0400 file', fs.readFileSync(file, 'utf8') === 'http://172.16.222.97:8470/#t=aaa\n' &&
                         fst.uid === 13050 && (fst.mode & 0o777) === 0o400 && st().web.urls[1] === 'http://172.16.222.97:8470/' &&
                         JSON.stringify(st()).indexOf('#t=aaa') < 0 && JSON.parse(fs.readFileSync(path.join(state, 'web.json'))).enabled === true);
+                    const copy = path.join(copyData, 'web-url');
+                    ok('web-url: the Store\'s copy built beside it gets it too', fs.existsSync(copy) && fs.statSync(copy).uid === 13051 &&
+                        fs.readFileSync(copy, 'utf8') === 'http://172.16.222.97:8470/#t=aaa\n');
                     stub.urls = ['http://172.16.222.98:8470/#t=bbb'];
                     stub.onChange();
                     return until(st, () => fs.readFileSync(file, 'utf8') === 'http://172.16.222.98:8470/#t=bbb\n', 5000, 'web-url rewritten');
@@ -3167,7 +3179,7 @@ function testSources(certs) {
                 .then(() => until(st, () => !fs.existsSync(file), 5000, 'web-url removed'))
                 .then(() => {
                     ok('web-url: removed when the page is turned off', !st().web.enabled);
-                    require('./native')._setWeb(real);
+                    require('./native')._setWeb(null);
                 });
         })
         .then(() => settled())
@@ -6980,6 +6992,8 @@ function testStats(certs) {
     const install = (id) => ask(conf.socket, { op: 'install', id })
         .then(() => until(st, () => !st().busy && !st().components.some((c) => c.queued), 60000, `${id} done`));
     const file = () => JSON.parse(fs.readFileSync(path.join(conf.state_dir, 'stats.json'), 'utf8'));
+    // the failures the next ping carries
+    const failedNow = () => u.stats.body(u.statsInfo(), Date.now()).events.failed;
     const yesterday = () => {
         u.stats.d.day = '2000-01-01';
     };
@@ -7017,9 +7031,10 @@ function testStats(certs) {
         .then((pings) => {
             const p = pings[1] || {};
             const text = JSON.stringify(p);
-            ok('stats: the next day\'s ping has the public installs and failures since, with a fixed failure code',
+            ok('stats: the next day\'s ping has the public installs and failures since, each failure with its reason',
                 pings.length === 2 && canon(p.events.installed) === canon([{ id: 'pub-tool', src: 'owner/pub-stats' }]) &&
-                canon(p.events.failed) === canon([{ id: 'bad-tool', code: 'checksum' }]) && p.first_ever === false &&
+                p.events.failed.length === 1 && p.events.failed[0].id === 'bad-tool' && /does not match the catalog/.test(p.events.failed[0].reason) &&
+                p.first_ever === false &&
                 canon(p.apps) === canon([{ id: 'pub-tool', v: '1.0.0', src: 'owner/pub-stats' }]), text);
             ok('stats: nothing of the private source is in it', !/hidden|secret/.test(text), text);
             ok('stats: app-privacy\'s check and the app uid pool, as fixed values', canon(p.mainapp) === canon({ release: '8.3.2',
@@ -7047,8 +7062,8 @@ function testStats(certs) {
                 canon(shown) === canon({ v: u.version, src: 'owner/pub-stats' }) &&
                 canon(u.stats.body(u.statsInfo(), Date.now()).versions.updater) === canon({ v: u.version, src: 'installer' }),
                 JSON.stringify([hidden, shown]));
-            ok('stats: what it carried is cleared once it got through', file().events.installed.length === 0 && file().events.failed.length === 0,
-                JSON.stringify(file()));
+            ok('stats: what it carried is cleared once it got through', file().events.installed.length === 0 && failedNow().length === 0,
+                JSON.stringify([file(), failedNow()]));
             // the server fails: nothing else changes, and the day stays open
             stats.answer = 500;
             yesterday();
@@ -7067,15 +7082,15 @@ function testStats(certs) {
         })
         .then(() => {
             ok('stats: an install after failed pings runs as before', /does not match/.test(comp('bad-tool').error || '') &&
-                file().events.failed.length === 1, JSON.stringify([comp('bad-tool'), file()]));
+                failedNow().length === 1, JSON.stringify([comp('bad-tool'), file()]));
             ok('stats: the switch needs the secret', u.handle({ op: 'stats', on: false }) === 'forbidden' && u.stats.on);
             ok('stats: off through the Store\'s request', u.handle({ op: 'stats', on: false, secret: u.secret }) === null && st().stats.on === false &&
-                file().on === false && file().events.failed.length === 0, JSON.stringify(file()));
+                file().on === false && failedNow().length === 0, JSON.stringify(file()));
             stats.answer = 204;
             return install('bad-tool').then(checked);
         })
         .then((pings) => {
-            ok('stats: off sends nothing and keeps nothing', pings.length === 4 && file().events.failed.length === 0, JSON.stringify([pings.length, file()]));
+            ok('stats: off sends nothing and keeps nothing', pings.length === 4 && failedNow().length === 0, JSON.stringify([pings.length, file()]));
             // a stats.json that cannot be written (a full disk) fails no install and stops no queue
             u.handle({ op: 'stats', on: true, secret: u.secret });
             u.stats.write = () => {

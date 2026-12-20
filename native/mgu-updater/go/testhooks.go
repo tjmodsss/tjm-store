@@ -248,8 +248,8 @@ func testGet(u *updater, name string) any {
 		return u.webEnabled
 	case "uplink":
 		return u.uplink
-	case "storeSecretUid":
-		return u.storeSecretU
+	case "storeSecretUids":
+		return u.storeSecretUs
 	case "version":
 		return u.version
 	case "tokens":
@@ -853,7 +853,7 @@ func testCall(u *updater, req O) any {
 			}
 		})
 	case "webStubChanged":
-		u.locked(func() { u.changed(); u.syncWebURL(false) })
+		u.locked(func() { u.changed(); u.syncWebURL() })
 	case "install":
 		u.locked(func() { out = u.install(obj(arg(0))) })
 	case "uninstall":
@@ -1039,10 +1039,12 @@ func testBuildMain(args []string) int {
 	return 0
 }
 
-// testCleanBuildsMain: test-clean-builds <json conf>: cleanBuilds.
+// testCleanBuildsMain: test-clean-builds <json conf>: removes leftBuilds.
 func testCleanBuildsMain(args []string) int {
 	v, _ := parseJSON([]byte(args[0]))
-	cleanBuilds(confOf(v), nil)
+	for _, b := range leftBuilds(confOf(v), nil) {
+		removeBuild(b)
+	}
 	return 0
 }
 
